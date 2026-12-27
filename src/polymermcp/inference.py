@@ -70,6 +70,24 @@ def _solve(data, check, warm=None):
             return None
         if not np.isfinite(candidate.x).all() or not np.isfinite(candidate.jac).all():
             return None
+        # Backends may return a sub-ulp positive ratio for an exact zero
+        # (observed at 8.55e-18 and 3.01e-17 on native CI). Re-evaluate the
+        # actual boundary, including pure controls, rather than clipping.
+        eps = np.finfo(float).eps
+        near = (candidate.x > 0) & (candidate.x <= eps)
+        if near.any():
+            face = np.where(near, 0.0, candidate.x)
+            try:
+                at_face = residual(face, weights)
+            except Problem as exc:
+                if exc.detail["code"] not in {"singular", "exhausted", "numerical_failure"}:
+                    raise
+                candidate.unresolved_boundary = True
+            else:
+                if np.all(np.abs(at_face - candidate.fun) <= 8 * eps * weights):
+                    candidate.x = face
+                    candidate.fun = at_face
+                    candidate.cost = float(at_face @ at_face) / 2
         return candidate
 
     if warm is not None:

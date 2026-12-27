@@ -114,3 +114,20 @@ def test_exact_bootstrap_does_not_override_measurement_resolution(weighting):
     result = fit(rows, weighting, bootstrap=6)
     assert result["diagnostics"]["rank"] == 2
     assert result["status"] == "inconclusive" and "weak_identification" in result["warnings"]
+
+
+def test_roundoff_near_axis_is_rechecked_on_feasible_face(monkeypatch):
+    from polymermcp import inference
+
+    solve = inference.least_squares
+
+    def perturbed(*args, **kwargs):
+        fit_result = solve(*args, **kwargs)
+        # An exact zero may return a few hundredths of a unit-scale ulp
+        # above its bound, depending on the linear algebra backend.
+        fit_result.x[fit_result.x == 0] = 3.01e-17
+        return fit_result
+
+    monkeypatch.setattr(inference, "least_squares", perturbed)
+    test_feasible_zero_despite_exhaustion_at_fixed_axis_starts(False)
+    test_feasible_zero_despite_exhaustion_at_fixed_axis_starts(True)
