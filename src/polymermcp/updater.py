@@ -31,6 +31,8 @@ from .domain import Problem
 REPO = "arionkrstic/PolymerMCP"
 WORKFLOW = f"{REPO}/.github/workflows/release.yml"
 PLATFORM = sysconfig.get_platform()
+if sys.platform == "darwin" and os.uname().machine == "arm64":
+    PLATFORM = "macos-arm64"
 STEM = f"polymermcp-cp312-{PLATFORM}"
 ROOT_VAR = "POLYMERMCP_INSTALL_ROOT"
 MAX_BUNDLE = 1024**3
@@ -148,7 +150,9 @@ def _download(url, path, limit):
                 _require(limit >= 0, "Oversize release data")
                 out.write(chunk)
     except (OSError, HTTPException) as exc:
-        raise Problem("download_failed", "GitHub download failed", retryable=True) from exc
+        raise Problem(
+            "download_failed", "Release or dependency download failed", retryable=True
+        ) from exc
 
 
 def _discover(work, version, channel):
@@ -170,6 +174,11 @@ def _verify(path, tag):
     _require(gh and Path(gh).is_absolute(), "A trusted gh CLI is required", "provenance")
     assert gh is not None
     ref = f"refs/tags/{tag}"
+    proof = path.parent / "provenance.json"
+    if not proof.exists():
+        _download(
+            f"https://github.com/{REPO}/releases/download/{tag}/provenance.json", proof, 4194304
+        )
     command = [
         gh,
         "attestation",
@@ -177,6 +186,8 @@ def _verify(path, tag):
         str(path),
         "--repo",
         REPO,
+        "--bundle",
+        str(proof),
         "--source-ref",
         ref,
         "--cert-identity",
@@ -277,7 +288,47 @@ def _wheel_metadata(path, name, version):
     )
 
 
-def _wheels(bundle, target):
+def _dependency_plan(records, supported):
+    """Validate the whole signed selection before downloading any dependencies."""
+    _require(isinstance(records, list) and 0 < len(records) < 512, "Invalid dependency count")
+    result = {}
+    total = 0
+    for item in records:
+        _require(
+            isinstance(item, dict) and set(item) == {"url", "size", "hash"}, "Invalid wheel record"
+        )
+        url, size, digest = item["url"], item["size"], item["hash"]
+        _require(
+            isinstance(url, str)
+            and len(url) < 512
+            and re.fullmatch(
+                r"https://files\.pythonhosted\.org/packages/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{60}/"
+                r"[a-zA-Z0-9_][a-zA-Z0-9_.+-]*\.whl",
+                url,
+            ),
+            "Unexpected wheel origin or name",
+        )
+        filename = url.rsplit("/", 1)[1]
+        _require(not Path(filename).is_reserved(), "Reserved filename")
+        _require(
+            type(size) is int
+            and size > 0
+            and isinstance(digest, str)
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", digest),
+            "Invalid wheel size or digest",
+        )
+        total += size
+        _require(total <= MAX_BUNDLE, "Oversize dependencies")
+        name, version, _, tags = parse_wheel_filename(filename)
+        _require(
+            name != "polymermcp" and name not in result and supported.intersection(tags),
+            "Duplicate or incompatible wheel",
+        )
+        result[name] = (version, filename, url, size, digest[7:])
+    return result
+
+
+def _wheels(bundle, target, *, local: Path | None = None):
     # On Windows sysconfig already gives the wheel platform; avoid a redundant WMI query.
     platforms = [PLATFORM.replace("-", "_")] if os.name == "nt" else None
     supported = set(cpython_tags(platforms=platforms))
@@ -289,6 +340,20 @@ def _wheels(bundle, target):
             len(entries) <= 512 and sum(e.file_size for e in entries) <= MAX_BUNDLE,
             "Oversize wheelhouse",
         )
+        plan = {}
+        if "dependencies.json" in archive.namelist():
+            record = archive.getinfo("dependencies.json")
+            _require(
+                len(entries) == 2
+                and record.orig_filename == record.filename
+                and record.file_size <= 262144
+                and not (record.flag_bits & 1),
+                "Invalid wheel lock",
+            )
+            plan = _dependency_plan(
+                json.loads(archive.read(record), object_pairs_hook=_unique_object), supported
+            )
+            entries.remove(record)
         for entry in entries:
             filename = entry.filename
             _require(
@@ -311,6 +376,20 @@ def _wheels(bundle, target):
             _wheel_metadata(dest, name, version)
             packages[name] = dest
     _require("polymermcp" in packages, "Missing application wheel")
+    for name, (version, filename, url, size, digest) in plan.items():
+        dest = bundle.parent / filename
+        if local is None:
+            _download(url, dest, size)
+        else:
+            # Offline build rehearsal only. Installed updates always use the signed URL.
+            shutil.copyfile(local / filename, dest)
+        _require(
+            dest.stat().st_size == size and _digest(dest) == digest,
+            "Dependency integrity failure",
+            "integrity",
+        )
+        _wheel_metadata(dest, name, version)
+        packages[name] = dest
     return list(packages.values())
 
 

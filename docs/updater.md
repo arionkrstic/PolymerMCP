@@ -13,8 +13,8 @@ There is no supported public release yet. A source checkout uses [a separate wor
 Start with a **separately trusted**, retained CPython 3.12 controller environment containing
 this updater and its dependencies. The base Python must include `venv` and `ensurepip`.
 Use a trusted PATH with a current GitHub CLI (`gh`) supporting the verification flags below.
-The operator must provide working GitHub attestation access for gh. The updater never asks
-for a token. Discovery and asset downloads use public HTTPS, not git or a package index.
+The release carries `provenance.json` for verification. A maintainer token is not required.
+Discovery and asset downloads use public HTTPS.
 
 Choose a **new absolute directory** in an existing private local parent, separate from the
 controller and every project. Keep the path short on Windows. The following PowerShell
@@ -111,13 +111,13 @@ Protect those files, the install parent, interpreter and gh with OS permissions.
    spelling such as `1.2.0rc1` is accepted for the wheel and CLI). Publish a non-draft
    release only when all target artifacts and attestations are ready. The updater pages
    `/repos/arionkrstic/PolymerMCP/releases` (100/page, must finish within 20 pages).
-2. For each supported native CPython 3.12 target, obtain `P = sysconfig.get_platform()`
-   (e.g. `win-amd64`). Produce exactly one `polymermcp-cp312-P.zip` and matching
-   `polymermcp-cp312-P.json`. ZIP root: the PolymerMCP wheel and the complete locked,
-   hash-checked runtime wheel closure for that target, one compatible wheel per distribution.
-   No directories, scripts, archives of source, lockfile commands or setup hooks. At most
-   512 entries and 1 GiB each for the ZIP and the sum of wheel sizes. Test the actual
-   bundle on the target. The publisher is responsible for the contents of all wheels.
+2. On each platform, `python -m polymermcp.release` validates the application wheel and
+   sdist and prepares `polymermcp-cp312-P.{zip,json,txt}`. P is `win-amd64`, `macos-arm64`
+   or `linux-x86_64`. The ZIP holds only the application wheel and `dependencies.json`: each
+   runtime wheel's exact PyPI URL, length and SHA-256 from `uv.lock`. The text file lists
+   the same package pins and hashes. No third-party binaries are redistributed. CI installs
+   the actual candidate from the matching local wheels. Clients fetch those wheels from
+   `files.pythonhosted.org`, verify them, then use pip offline without dependency resolution.
 3. Write a UTF-8 JSON object (at most 16 KiB) with **exactly** these fields. Example
    placeholders for size and SHA-256 must be replaced with values over the final ZIP bytes:
 
@@ -137,12 +137,12 @@ Protect those files, the install parent, interpreter and gh with OS permissions.
    GitHub artifact build provenance (SLSA v1) with **both exact files** as subjects, e.g.
    `actions/attest-build-provenance` with `subject-path` covering both. Upload these same
    unmodified bytes as named GitHub release assets. Do not sign from a branch, a different
-   workflow identity or a self-hosted runner. No release-controlled URLs are followed.
+   workflow identity or a self-hosted runner. Only pinned PyPI wheel URLs are accepted for dependencies.
 5. Before rollout, validate the production gh version and both published subjects using
    the verifier policy below (substitute `<file>` and `<tag>`, including `v`):
 
    ```text
-   gh attestation verify <file> --repo arionkrstic/PolymerMCP
+   gh attestation verify <file> --repo arionkrstic/PolymerMCP --bundle provenance.json
      --source-ref refs/tags/<tag>
      --cert-identity https://github.com/arionkrstic/PolymerMCP/.github/workflows/release.yml@refs/tags/<tag>
      --cert-oidc-issuer https://token.actions.githubusercontent.com

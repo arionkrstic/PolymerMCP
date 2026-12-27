@@ -158,6 +158,8 @@ def test_real_verifier_arguments(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(u.shutil, "which", lambda *a, **kw: str(tmp_path / "gh.exe"))
 
+    monkeypatch.setattr(u, "_download", lambda url, path, size: path.write_bytes(b"test"))
+
     def fail(args, **kw):
         calls.append(args)
         raise subprocess.CalledProcessError(1, args)
@@ -173,6 +175,7 @@ def test_real_verifier_arguments(tmp_path, monkeypatch):
     assert not {"--signer-workflow", "--signer-repo", "--cert-identity-regex"}.intersection(args)
     for key, value in {
         "--repo": "arionkrstic/PolymerMCP",
+        "--bundle": str(tmp_path / "provenance.json"),
         "--cert-oidc-issuer": "https://token.actions.githubusercontent.com",
         "--predicate-type": "https://slsa.dev/provenance/v1",
         "--source-ref": "refs/tags/v1.0.0",
