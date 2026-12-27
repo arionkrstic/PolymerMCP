@@ -170,6 +170,12 @@ class Project:
                 raise Problem("project_changed", "Project identity or schema changed; reopen it")
             yield db
 
+    def is_empty(self) -> bool:
+        with self._transaction() as db:
+            return not db.execute(
+                "SELECT EXISTS(SELECT 1 FROM runs) OR EXISTS(SELECT 1 FROM artifacts)"
+            ).fetchone()[0]
+
     def stage(self, raw: bytes) -> str:
         if not isinstance(raw, bytes):
             raise Problem("invalid_artifact", "Expected bytes")

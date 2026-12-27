@@ -1,0 +1,321 @@
+"""Shared project actions. Local paths enter only through the operator-selected root."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from contextlib import nullcontext
+from importlib.metadata import version
+from pathlib import Path
+from uuid import uuid4
+
+from . import __version__
+from .domain import Pair, Problem, capabilities
+from .ingestion import MAX_BYTES, parse_csv
+from .jobs import Queue
+from .kinetics import SOLVER_INFO, drift, instant
+from .store import Project
+
+
+def encode(value: object) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, allow_nan=False, ensure_ascii=False, separators=(",", ":")
+    ).encode()
+
+
+def pin() -> dict:
+    return {
+        "version": __version__,
+        "solver": SOLVER_INFO,
+        "estimator": "grouped-nls-v1",
+        "dependencies": {k: version(k) for k in ("numpy", "scipy")},
+        "basis": "mole fraction",
+    }
+
+
+def check_pin(payload: dict):
+    if payload["method"] != pin():
+        raise Problem(
+            "environment_mismatch",
+            "Restore the recorded version and locked dependencies before replay",
+        )
+
+
+def resource(project: Path, artifact_id: str) -> str:
+    raw = Project(project).read(artifact_id)
+    if len(raw) > MAX_BYTES:
+        raise Problem("too_large", "Export this artifact locally")
+    return raw.decode("utf-8")
+
+
+def required(p: Project, run: str, kind: str) -> dict:
+    record = p.get(run)
+    if record["kind"] != kind:
+        raise Problem("wrong_kind", f"Expected a {kind} record")
+    return record
+
+
+def calculate(p: Project, payload: dict, cancelled=None) -> dict:
+    from .inference import fit
+
+    check_pin(payload)
+    obs = required(p, payload["table_id"], "table")["data"]
+    rows = obs["rows"] if obs["standard"] else [{**r, "dF": None} for r in obs["rows"]]
+    return fit(
+        rows,
+        weighting=payload["weighting"],
+        bootstrap=payload["bootstrap"],
+        seed=payload["seed"],
+        cancelled=cancelled,
+    )
+
+
+def work(root: Path) -> int:
+    from .updater import ROOT_VAR, active_job
+
+    p = Project(root)
+    queue = Queue(p.root)
+
+    def handle(kind, payload, control):
+        if kind != "fit":
+            raise Problem("unsupported", "Only fitting jobs are enabled")
+        control.report(0.05, {"step": "validated"})
+        result = calculate(p, payload, control)
+        if control():
+            raise Problem("cancelled", "Fit cancelled")
+        control.report(0.95, {"step": "estimated"})
+        return result
+
+    count = 0
+    with active_job() if os.environ.get(ROOT_VAR) else nullcontext():
+        while queue.run_one(handle):
+            count += 1
+    return count
+
+
+def start(root: Path):
+    # A client may disconnect immediately. Never share its protocol or stderr pipes.
+    args = [sys.executable, "-B", "-m", "polymermcp", "worker", "--project", str(root)]
+    subprocess.Popen(
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        start_new_session=os.name != "nt",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+
+def lookup(p: Project, a: dict) -> dict:
+    limit = a.get("limit", 50)
+    offset = a.get("offset", 0)
+    if not 1 <= limit <= 100 or offset < 0:
+        raise Problem("validation", "Invalid page")
+    page = p.list("table", limit, offset)
+    matches = []
+    for record in page:
+        table = record["data"]
+        if record["evidence"] != a["evidence"]:
+            continue
+        if a.get("conditions") and table.get("conditions") != a["conditions"]:
+            continue
+        for row in table["rows"]:
+            if a.get("material_id") and row.get("sample_id") != a["material_id"]:
+                continue
+            if a.get("endpoint") and a["endpoint"] not in row:
+                continue
+            matches.append(record["id"])
+            break
+    return {"records": matches, "next_offset": offset + limit if len(page) == limit else None}
+
+
+def call(project: Path, name: str, args: dict, *, background=True) -> dict:
+    op = name.removeprefix("poly_")
+    a = args
+
+    def result(data: dict, run_id=None, warnings=None) -> dict:
+        return {"run_id": run_id or uuid4().hex, "result": data, "warnings": warnings or []}
+
+    if op == "instant":
+        return result({"F1": instant(a["f1"], a["r1"], a["r2"])})
+    if op == "drift":
+        Pair.model_validate(a["pair"])
+        return result({"points": drift(a["f10"], a["r1"], a["r2"], a["X"])})
+    if op == "capabilities":
+        from .server import schemas
+
+        return result(
+            {
+                "packages": capabilities(),
+                "tools": [s["name"] for s in schemas()],
+                "method": pin(),
+                "simulation": "unavailable",
+            }
+        )
+    p = Project(project)
+    key = hashlib.sha256(encode([op, a["request_id"]])).hexdigest() if "request_id" in a else None
+    if op == "register":
+        from .identity import register
+
+        material = register(a["architecture"], a["units"], a["stereo"])
+        rid = p.put("material", material, request_id=key)
+        return result({k: material[k] for k in ("material_id", "normalized_units")}, rid)
+    if op == "stage":
+        raw = a["csv"].encode()
+        if (
+            not 0 < len(raw) <= MAX_BYTES
+            or a["evidence"] not in ("synthetic", "simulated", "measured")
+            or type(a["standard"]) is not bool
+        ):
+            raise Problem("validation", "Check CSV size, evidence and uncertainty")
+        art = p.stage(raw)
+        rid = p.put(
+            "source",
+            {"standard": a["standard"]},
+            parents=[art],
+            evidence=a["evidence"],
+            request_id=key,
+        )
+        return result({"artifact_id": art, "manifest_id": rid}, rid)
+    if op in ("ingest", "append"):
+        source = required(p, a["manifest_id"], "source")
+        if [a["artifact_id"]] != source["parents"]:
+            raise Problem("wrong_source", "Artifact and manifest differ")
+        parsed = parse_csv(
+            p.read(a["artifact_id"]), a["format"], standard=source["data"]["standard"]
+        )
+        parents = [source["id"], a["artifact_id"]]
+        if a.get("previous"):
+            previous = required(p, a["previous"], "table")
+            old = previous["data"]
+            if (
+                previous["evidence"] != source["evidence"]
+                or any(
+                    old.get(k) != parsed.get(k)
+                    for k in ("format", "pair", "conditions", "standard")
+                )
+                or parsed["rows"][: len(old["rows"])] != old["rows"]
+                or len(parsed["rows"]) <= len(old["rows"])
+            ):
+                raise Problem(
+                    "revision_mismatch",
+                    "Append observations to a complete unchanged table with matching evidence",
+                )
+            parents.append(previous["id"])
+        rid = p.put("table", parsed, parents=parents, evidence=source["evidence"], request_id=key)
+        return result({"table_id": rid, "accepted": len(parsed["rows"])}, rid)
+    if op == "lookup":
+        return result(lookup(p, a))
+    if op == "provenance":
+        rec = p.get(a["run_id"])
+        parents = rec["parents"]
+        return result(
+            {
+                "manifest_id": rec["id"],
+                "parents": [k for k in parents if k.startswith("run_")],
+                "artifacts": list(rec["metadata"]["artifacts"]),
+            },
+            rec["id"],
+        )
+    if op == "artifact":
+        return result({"text": resource(project, a["artifact_id"])})
+    q = Queue(p.root)
+    if op == "fit":
+        table = required(p, a["table_id"], "table")
+        obs = table["data"]
+        if obs["format"] != "iupac_v1" or obs["pair"] != a["pair"]:
+            raise Problem("pair_mismatch", "Use the same ordered pair as the kinetic table")
+        if a["weighting"] == "inverse_variance" and (
+            not obs["standard"] or any(r["dF"] is None for r in obs["rows"])
+        ):
+            raise Problem("uncertainty", "Supply standard uncertainties for every row")
+        if (
+            not 1 <= a["bootstrap"] <= 5000
+            or not 1 <= a["seed"] <= 2147483647
+            or a["weighting"] not in ("inverse_variance", "uniform")
+            or len(obs["rows"]) * a["bootstrap"] > 500000
+        ):
+            raise Problem(
+                "validation",
+                "Check seed, weighting and bootstrap count (maximum 500000 row-resamples)",
+            )
+        params = {k: a[k] for k in ("table_id", "pair", "weighting", "bootstrap", "seed")}
+        params.update(method=pin(), evidence=table["evidence"], conditions=obs["conditions"])
+        rid = p.put("fit_request", params, parents=[a["table_id"]], request_id=key)
+        jid = q.submit("fit", {**params, "request": rid}, rid)
+        if q.get(jid)["state"] == "queued":
+            if background:
+                start(p.root)
+            else:
+                work(p.root)
+        return result({"job_id": jid, "state": q.get(jid)["state"]}, rid)
+    if op not in ("job", "cancel", "result", "information", "export", "replay", "predict"):
+        raise Problem("unsupported", "Unsupported operation")
+    jid = a["job_id"]
+    job = q.get(jid)
+    params = job["payload"]
+    rid = params["request"]
+    if op == "cancel":
+        cancel = p.put("cancel", {"job_id": jid}, parents=[rid], request_id=key)
+        q.cancel(jid)
+        return result({"job_id": jid, "state": q.get(jid)["state"]}, cancel)
+    error = job["error"]
+    if op == "job":
+        messages = (
+            [error["message"]]
+            if error
+            else [f"Attempt {job['attempt']}, progress {job['progress']:.0%}"]
+        )
+        return result(
+            {"job_id": jid, "state": job["state"], "artifacts": [], "messages": messages}, rid
+        )
+    if job["state"] != "succeeded":
+        if error:
+            raise Problem(**error)
+        raise Problem(job["state"], "No completed fit yet. Inspect the job.")
+    fit = job["result"]
+    warnings = fit["warnings"]
+    rid = p.put(
+        "analysis",
+        {"job_id": jid, "fit": fit, "inputs": params},
+        parents=[rid],
+        request_id="analysis_" + jid,
+    )
+    if op == "result":
+        return result({**fit, "inputs": params}, rid, warnings)
+    if op == "export":
+        from .report import render
+
+        manifest = p.get(rid)
+        assets = {k: p.stage(v) for k, v in render(manifest).items()}
+        report = p.put("report", assets, parents=[rid, *assets.values()], request_id=key)
+        return result({"artifacts": assets}, report, warnings)
+    check_pin(params)
+    if op == "replay":
+        rerun = calculate(p, params)
+        return result(
+            {"matched": encode(rerun) == encode(fit), "r1": rerun["r1"], "r2": rerun["r2"]},
+            rid,
+            warnings,
+        )
+    if fit["r1"] is None or fit["r2"] is None:
+        raise Problem("inconclusive", "Fit did not identify a solution")
+    if op == "predict":
+        return result(drift(a["f0"], fit["r1"], fit["r2"], [a["X"]])[0], rid, warnings)
+    from .design import information
+
+    obs = required(p, params["table_id"], "table")["data"]
+    if not obs["standard"]:
+        raise Problem("uncertainty", "Information gain requires standard uncertainties")
+    ranked = information(obs["rows"], fit["r1"], fit["r2"], a["grid"], fit["draws"][:100] or None)
+    return result(
+        {
+            "ranked": ranked,
+            "review_required": True,
+            "criterion": "Increase information for both ratios; rank new directions first for singular designs",
+        },
+        rid,
+        warnings,
+    )

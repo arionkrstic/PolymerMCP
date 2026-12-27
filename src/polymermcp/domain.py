@@ -44,7 +44,7 @@ class Problem(ValueError):
         self, code: str, message: str, fields: list[str] | None = None, retryable: bool = False
     ):
         super().__init__(message)
-        self.detail = {
+        self.detail: dict = {
             "code": code,
             "message": message,
             "fields": fields or [],

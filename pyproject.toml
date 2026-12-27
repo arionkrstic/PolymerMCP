@@ -18,7 +18,8 @@ dependencies = [
 polymermcp = "polymermcp.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff", "mypy", "hatchling==1.33.0", "build", "twine"]
+ml = ["scikit-learn>=1.6,<2"]
+dev = [{include-group = "ml"}, "pytest>=8", "ruff", "mypy", "hatchling==1.33.0", "build", "twine"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

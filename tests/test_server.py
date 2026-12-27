@@ -24,6 +24,15 @@ EXTENSIONS = {
     "capabilities": {},
     "stage": STAGE,
     "result": {"job_id": "j"},
+    "lookup": {"evidence": "measured", "limit": 1},
+    "append": {
+        "previous": "t",
+        "manifest_id": "m",
+        "artifact_id": "a",
+        "format": "iupac_v1",
+        "request_id": "q",
+    },
+    "predict": {"job_id": "j", "f0": 0.5, "X": 0.4},
     "information": {"job_id": "j", "grid": [POINT]},
     "export": {"request_id": "r2", "job_id": "j"},
     "replay": {"job_id": "j"},
@@ -36,7 +45,7 @@ def test_registry_matches_starter_and_is_independent_of_callers():
     original = {tool["name"]: tool for tool in snapshot["tools"]}
     tools = server.schemas()
     registry = {tool["name"]: tool for tool in tools}
-    assert len(tools) == len(registry) == 15
+    assert len(tools) == len(registry) == 18
     assert registry.keys() == {"poly_" + key for key in [*STARTER, *EXTENSIONS]}
     for name in STARTER:
         key = "poly_" + name

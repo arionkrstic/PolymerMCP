@@ -153,6 +153,37 @@ def schemas() -> list[dict]:
         ),
         tool("result", "Read a job result.", job),
         tool(
+            "predict",
+            "Predict a held-out feed and both polymer compositions.",
+            _object(job_id=identifier, f0=fraction, X=conversion),
+        ),
+        tool(
+            "lookup",
+            "List matching observation tables. The material filter uses sample IDs.",
+            {
+                **_object(
+                    evidence=_choice("measured", "simulated", "synthetic"),
+                    limit=_integer(100),
+                    material_id=identifier,
+                    endpoint=identifier,
+                    conditions=text,
+                    offset={"type": "integer", "minimum": 0},
+                ),
+                "required": ["evidence", "limit"],
+            },
+        ),
+        tool(
+            "append",
+            "Import a complete extended CSV and preserve the previous table.",
+            _object(
+                request_id=identifier,
+                previous=identifier,
+                manifest_id=identifier,
+                artifact_id=identifier,
+                format=_choice("iupac_v1", "sec_v1", "dsc_v1", "campaign_v1"),
+            ),
+        ),
+        tool(
             "information",
             "Evaluate information at candidate feed, conversion and uncertainty points.",
             _object(

@@ -892,6 +892,205 @@
       }
     },
     {
+      "name": "poly_predict",
+      "description": "Predict a held-out feed and both polymer compositions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "f0": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "X": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1
+          }
+        },
+        "required": [
+          "job_id",
+          "f0",
+          "X"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "result": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "run_id",
+          "warnings",
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "poly_lookup",
+      "description": "List matching observation tables. The material filter uses sample IDs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "evidence": {
+            "type": "string",
+            "enum": [
+              "measured",
+              "simulated",
+              "synthetic"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "material_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "endpoint": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "conditions": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "evidence",
+          "limit"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "result": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "run_id",
+          "warnings",
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "poly_append",
+      "description": "Import a complete extended CSV and preserve the previous table.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "previous": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "manifest_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "artifact_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "iupac_v1",
+              "sec_v1",
+              "dsc_v1",
+              "campaign_v1"
+            ]
+          }
+        },
+        "required": [
+          "request_id",
+          "previous",
+          "manifest_id",
+          "artifact_id",
+          "format"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "result": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "run_id",
+          "warnings",
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "poly_information",
       "description": "Evaluate information at candidate feed, conversion and uncertainty points.",
       "inputSchema": {
