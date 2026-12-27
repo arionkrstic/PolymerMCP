@@ -1,6 +1,7 @@
 CONTRIBUTING.md:-
 README.md:-
 docs/architecture.md:-
+docs/kinetics.md:-
 examples/generate.py:6 function example
 pyproject.toml:-
 src/polymermcp/__init__.py:-
@@ -15,6 +16,16 @@ src/polymermcp/domain.py:55 function capabilities
 src/polymermcp/ingestion.py:22 function number
 src/polymermcp/ingestion.py:29 function measurement
 src/polymermcp/ingestion.py:59 function parse_csv
+src/polymermcp/kinetics.py:24 function _number
+src/polymermcp/kinetics.py:35 function _vector
+src/polymermcp/kinetics.py:55 function _check_pure
+src/polymermcp/kinetics.py:60 function _instant
+src/polymermcp/kinetics.py:67 function instant
+src/polymermcp/kinetics.py:75 function _check_exhaustion
+src/polymermcp/kinetics.py:89 function _integrate
+src/polymermcp/kinetics.py:134 function _solve
+src/polymermcp/kinetics.py:175 function cumulative_many
+src/polymermcp/kinetics.py:183 function drift
 tests/test_foundation.py:8 function test_contract
 tests/test_foundation.py:16 function test_physical_rows
 tests/test_foundation.py:33 function test_doctor
@@ -25,3 +36,16 @@ tests/test_ingestion.py:39 function test_sec
 tests/test_ingestion.py:47 function test_dsc
 tests/test_ingestion.py:54 function test_campaign
 tests/test_ingestion.py:72 function test_bad_inputs
+tests/test_kinetics.py:13 function test_instant
+tests/test_kinetics.py:20 function check_balance
+tests/test_kinetics.py:28 function test_analytic_csv
+tests/test_kinetics.py:41 function test_stationary
+tests/test_kinetics.py:52 function test_independent_mole_ode_and_swap
+tests/test_kinetics.py:54 function rate
+tests/test_kinetics.py:75 function test_tiny_and_nearly_complete_in_one_batch
+tests/test_kinetics.py:86 function test_subnormal_conversion_uses_initial_limit
+tests/test_kinetics.py:92 function test_trace_monomer_retained_after_swap
+tests/test_kinetics.py:99 function test_alternating_and_exhaustion
+tests/test_kinetics.py:124 function test_invalid_or_singular
+tests/test_kinetics.py:132 function test_bad_conversion
+tests/test_kinetics.py:137 function test_batch_shape_and_extremes
