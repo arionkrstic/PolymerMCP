@@ -12,6 +12,16 @@ src/polymermcp/domain.py:36 method balance
 src/polymermcp/domain.py:42 class Problem
 src/polymermcp/domain.py:43 method __init__
 src/polymermcp/domain.py:55 function capabilities
+src/polymermcp/ingestion.py:22 function number
+src/polymermcp/ingestion.py:29 function measurement
+src/polymermcp/ingestion.py:59 function parse_csv
 tests/test_foundation.py:8 function test_contract
 tests/test_foundation.py:16 function test_physical_rows
 tests/test_foundation.py:33 function test_doctor
+tests/test_ingestion.py:12 function parse
+tests/test_ingestion.py:18 function test_aliquots
+tests/test_ingestion.py:27 function test_rows_rejected_together
+tests/test_ingestion.py:39 function test_sec
+tests/test_ingestion.py:47 function test_dsc
+tests/test_ingestion.py:54 function test_campaign
+tests/test_ingestion.py:72 function test_bad_inputs
