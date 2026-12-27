@@ -10,8 +10,7 @@ results = screen.predict(model, queries) # list[dict] -> list[dict], in input or
 
 This adapter accepts local JSON values only. It reads no files, downloads nothing and
 loads no model artifacts. Pass the live fit, not a path, pickle, registry ID or report.
-The service integrating `poly_screen` resolves materials and conditions and wraps
-`results` as `result.rows`. One model covers one `conditions_id`, one evidence kind
+`poly_screen` is not exposed over MCP. Call the Python functions directly. One model covers one `conditions_id`, one evidence kind
 and one endpoint: glass transition temperature **in kelvin**. No unit conversions.
 
 ## Training JSON and evidence

@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "Cite the specific commit you used and the scientific methods relevant to your analysis."
+title: PolymerMCP
+type: software
+authors:
+  - name: PolymerMCP contributors
+repository-code: https://github.com/arionkrstic/PolymerMCP
+license: Apache-2.0

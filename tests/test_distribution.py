@@ -194,6 +194,8 @@ def recorder(project, tmp_path, monkeypatch):
     commands = []
     replies = {"doctor": {"ok": True}, "demo": DEMO, "replay": {"result": {"matched": True}}}
 
+    replies["polymermcp.windows"] = {"ok": True, "unicode_spaced_entrypoint": True}
+
     def record(args, *, cwd, env, **options):
         argv = list(map(str, args))
         commands.append((argv, Path(cwd)))
@@ -242,6 +244,12 @@ def test_command_contract(recorder, capsys):
     export = next(a for a in argv if "export" in a)
     assert {"--frozen", "--no-dev", "--no-emit-project"}.issubset(export)
     assert any("venv" in a for a in argv)
+    venv = Path(next(a for a in argv if "venv" in a)[-1])
+    assert " " in venv.name and not venv.name.isascii()
+    if dist.os.name == "nt":
+        probe = next(a for a in argv if "polymermcp.windows" in a)
+        assert Path(probe[0]).is_relative_to(venv)
+        assert "-I" in probe
     sync = next(a for a in argv if "sync" in a)
     assert "--require-hashes" in sync and export[export.index("--output-file") + 1] in sync
     install = next(a for a in argv if "install" in a)

@@ -32,3 +32,5 @@ jobs:
       - if: runner.os == 'Windows'
         run: uv run --locked python -m polymermcp.windows --workdir "${{ runner.temp }}"
       - run: uv run --locked python benchmarks/native.py
+      - run: uv run --locked python benchmarks/wheelhouse.py "${{ runner.temp }}/pm-wheels"
+      - run: uv run --locked python benchmarks/upgrade.py --wheels "${{ runner.temp }}/pm-wheels"

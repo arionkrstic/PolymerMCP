@@ -16,7 +16,7 @@ load a snapshot, scan a project or import the service during discovery.
 Refresh cached tool lists and use `tools/list` rather than advertising the entire starter
 catalog. `poly_register`, `poly_ingest`, `poly_instant`, `poly_drift`, `poly_fit`,
 `poly_job`, `poly_cancel` and `poly_provenance` retain their starter contracts.
-`poly_lookup`, `poly_screen`, `poly_simulate` and `poly_suggest` are deferred, not stubs.
+`poly_screen`, `poly_simulate` and `poly_suggest` are deferred, not stubs.
 
 New tools require exactly the arguments below. IDs are 1–96 ASCII letters, digits,
 underscores or hyphens. Extension results are objects and may contain additional keys.
@@ -24,9 +24,12 @@ underscores or hyphens. Extension results are objects and may contain additional
 | Tool | Arguments | Use |
 | --- | --- | --- |
 | `poly_capabilities` | `{}` | Inspect capabilities; package discovery alone does not establish backend readiness. |
-| `poly_stage` | `request_id`, `csv`, `evidence`, `standard` | Send nonempty inline CSV (≤4 MiB UTF-8), `measured`, `synthetic` or `simulated` evidence, and a boolean standard-condition flag. Pass the returned `artifact_id` and `manifest_id` to `poly_ingest` with its format and a new request ID. |
+| `poly_stage` | `request_id`, `csv`, `evidence`, `standard` | Send nonempty inline CSV (≤4 MiB UTF-8), `measured`, `synthetic` or `simulated` evidence, and a boolean flag meaning dF is a standard uncertainty. Pass the returned `artifact_id` and `manifest_id` to `poly_ingest` with its format and a new request ID. |
 | `poly_result` | `job_id` | Read results after polling `poly_job`. |
 | `poly_information` | `job_id`, `grid` | Supply 1–200 objects such as `{"f0":0.4,"X":0.3,"dF":0.02}`. Use molar fractions: `0 ≤ f0 ≤ 1`, `0 < X < 1`, `dF > 0`. |
+| `poly_lookup` | `evidence`, `limit`, optional `offset`, `conditions`, `material_id`, `endpoint` | Table IDs for matching records. Material filter refers to the sample ID. Follow `next_offset` even on empty filtered pages. |
+| `poly_append` | `request_id`, `previous`, `artifact_id`, `format`, `manifest_id` | Import a new revision from a complete extended CSV; `previous` is a table ID. |
+| `poly_predict` | `job_id`, `f0`, `X` | Get instantaneous and cumulative composition plus residual feed. |
 | `poly_export` | `request_id`, `job_id` | Export within the project, without choosing a destination path. |
 | `poly_replay` | `job_id` | Request replay from the recorded job. |
 | `poly_artifact` | `artifact_id` | Read an artifact through the tool interface. |
@@ -51,22 +54,30 @@ must also bound storage reads; the transport checks content after the service re
 
 ## Hermes integration
 
-Configure a local stdio MCP server in Hermes. Use an operator-controlled launcher that
-selects the intended project and invokes `serve` in the correct environment. Example
-configuration fragment for a launcher that already binds the project (placeholder only):
+Use the [source quickstart](../README.md) to create a project. Merge **one** example into the `mcp_servers` mapping of your chosen [Hermes configuration](https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp). Replace the example paths with absolute paths. Avoid shell aliases and activation scripts. Use a separate profile and a disposable synthetic project first. Anyone with access to this connection can read and write this project; do not connect a private project to an unapproved client or model.
+
+Linux or macOS:
 
 ```yaml
 mcp_servers:
-  polymermcp:
-    command: '<absolute-path-to-project-bound-launcher>'
-    args: []
+  polymer:
+    command: '/opt/research/PolymerMCP/.venv/bin/polymermcp'
+    args: ['serve', '--project', '/opt/research/polymer-example']
+    sampling:
+      enabled: false
 ```
 
-If using the CLI instead, supply its documented stdio arguments as separate `args`
-entries. Do not put paths or environment setup into tool calls. Restart the connection,
-refresh discovery, and try `poly_capabilities` with `{}`. Hermes may prefix tool names;
-use the discovered name. For a tools-only client, use `poly_artifact` instead of a
-resource URI. Allow only the tools appropriate for that project.
+Windows:
 
-`tests/test_server.py` uses the SDK client and a subprocess with a controlled synthetic
-service. It tests the wire contract, not a deployed CLI, Hermes session or real analysis.
+```yaml
+mcp_servers:
+  polymer:
+    command: 'C:/Projects/PolymerMCP/.venv/Scripts/polymermcp.exe'
+    args: ['serve', '--project', 'C:/Projects/polymer-example']
+    sampling:
+      enabled: false
+```
+
+Run `hermes mcp test polymer` from the chosen profile. Restart the connection and check the discovered tools. Call `poly_instant` with `{"f1":0.4,"r1":2,"r2":0.5}` and check `result.F1` against 4/7. Hermes may prefix tool names. After upgrading, reconnect and refresh discovery. For a managed install see [stable launch arguments](updater.md); do not select a version directory.
+
+For a fit, stage CSV text, ingest with the returned IDs, then submit `poly_fit` and poll `poly_job`. Fetch `poly_result` only after success. Use unique request IDs for new writes. A retry must keep its original request ID and payload. See the [installed stdio flow](../tests/test_stdio_flow.py) and the [schema snapshot](../schemas/tools.json). `tests/test_server.py` separately tests transport edge cases against a controlled service.

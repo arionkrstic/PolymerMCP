@@ -1,11 +1,24 @@
+CHANGELOG.md:-
 CONTRIBUTING.md:-
 README.md:-
+SECURITY.md:-
+THIRD_PARTY.md:-
 benchmarks/design.py:10 function _table
 benchmarks/design.py:24 function run
 benchmarks/inference.py:12 function main
+benchmarks/information.py:10 function main
 benchmarks/native.py:14 function measure
 benchmarks/screen.py:9 function main
+benchmarks/upgrade.py:24 function build
+benchmarks/upgrade.py:60 function exercise
+benchmarks/upgrade.py:66 function publish
+benchmarks/upgrade.py:80 function download
+benchmarks/upgrade.py:89 function verify
+benchmarks/upgrade.py:94 function cli
+benchmarks/upgrade.py:98 function replay
+benchmarks/wheelhouse.py:11 function main
 docs/architecture.md:-
+docs/data.md:-
 docs/design.md:-
 docs/distribution.md:-
 docs/identity.md:-
@@ -14,8 +27,10 @@ docs/jobs.md:-
 docs/kinetics.md:-
 docs/screen.md:-
 docs/server.md:-
+docs/setup.md:-
 docs/store.md:-
 docs/updater.md:-
+docs/validation.md:-
 docs/windows.md:-
 examples/generate.py:6 function example
 pyproject.toml:-
@@ -68,8 +83,8 @@ src/polymermcp/distribution.py:197 function _environment
 src/polymermcp/distribution.py:228 function _exercise
 src/polymermcp/distribution.py:237 function run
 src/polymermcp/distribution.py:251 function query
-src/polymermcp/distribution.py:314 function replay
-src/polymermcp/distribution.py:329 function main
+src/polymermcp/distribution.py:317 function replay
+src/polymermcp/distribution.py:332 function main
 src/polymermcp/domain.py:12 class Record
 src/polymermcp/domain.py:16 class Pair
 src/polymermcp/domain.py:21 method distinct
@@ -292,12 +307,12 @@ tests/test_distribution.py:131 function test_invalid_contents
 tests/test_distribution.py:160 function test_private_material_is_not_echoed
 tests/test_distribution.py:170 function test_links_and_ambiguous_or_broken_builds
 tests/test_distribution.py:187 function recorder
-tests/test_distribution.py:197 function record
-tests/test_distribution.py:227 function test_command_contract
-tests/test_distribution.py:285 function test_fails_closed
-tests/test_distribution.py:296 function test_restored_replay_is_checked
-tests/test_distribution.py:305 function test_inside_checkout_is_not_isolated
-tests/test_distribution.py:312 function test_bad_inputs_never_launch
+tests/test_distribution.py:199 function record
+tests/test_distribution.py:229 function test_command_contract
+tests/test_distribution.py:293 function test_fails_closed
+tests/test_distribution.py:304 function test_restored_replay_is_checked
+tests/test_distribution.py:313 function test_inside_checkout_is_not_isolated
+tests/test_distribution.py:320 function test_bad_inputs_never_launch
 tests/test_foundation.py:8 function test_contract
 tests/test_foundation.py:16 function test_physical_rows
 tests/test_foundation.py:33 function test_doctor

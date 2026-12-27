@@ -4,6 +4,10 @@ This is a local operator API, not an MCP tool. It only installs published GitHub
 `arionkrstic/PolymerMCP`. It does not update a checkout, the controller, an activated venv,
 a pip/uv installation, or a project in place. There is no source-build or unsigned fallback.
 
+## Current availability
+
+There is no supported public release yet. A source checkout uses [a separate workflow](setup.md). For a managed installation the operator commands are `polymermcp update --check`, `polymermcp update --dry-run`, `polymermcp update`, `polymermcp update --version 0.2.0` (example pin, not an available release), `polymermcp update --channel prerelease` and `polymermcp rollback`. Here `polymermcp` means the stable controller invocation below. Put `update` or `rollback` first, before `--json`. Allow at least 5 GiB free. Only the core environment is managed. Shut down the server before switching and reconnect afterward. No startup update or project migration is performed.
+
 ## Bootstrap and launch
 
 Start with a **separately trusted**, retained CPython 3.12 controller environment containing
@@ -66,10 +70,9 @@ updater.rollback() -> dict
 
 `update.lock` is an exclusive, non-waiting filesystem lock. Launcher startup, job registration
 and switching share it. Every running launcher command, including `serve`, has a `busy/`
-marker. Stop servers and finish work before switching. A future dedicated managed `update`
+marker. Stop servers and finish work before switching. A dedicated managed `update`
 or `rollback` CLI invocation can exclude only its own process marker. Do not expose these
-operations through the server. For detached workers the integrator must register the full
-job lifetime, including handoff, before releasing the originating command:
+operations through the server. Detached fits register a handoff marker before launch. Registered workers hold a guard for the lifetime of the job:
 
 ```python
 with updater.active_job():
@@ -85,8 +88,8 @@ remove an in-use lock. If control files are damaged, bootstrap a different fresh
 Each candidate is a fresh `versions/<random-id>` venv built at its **final path** (entry
 points must not move). Installation is wheel-only, local, `--no-index --no-deps`, followed
 by `pip check`. Smoke checks run in temporary working and home directories: `--version`
-(last token must match), `doctor --json`, `demo --offline --json` (zero exit, nonempty JSON
-objects, no error or false `ok`). The wheel must provide `polymermcp.cli:main`. No project
+(last token must match), `doctor --mcp --json`, `demo --offline --json` (zero exit, true `ok`,
+initialized stdio and matching replay). The wheel must provide `polymermcp.cli:main`. No project
 is selected, initialized, backed up, migrated or restored during switching. Project schema
 backward compatibility is a release responsibility, not a rollback guarantee.
 

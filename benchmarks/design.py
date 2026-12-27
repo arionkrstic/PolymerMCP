@@ -2,7 +2,7 @@
 
 import json
 from math import exp
-from statistics import mean, median
+from statistics import mean, median, stdev
 
 from polymermcp.design import Campaign
 
@@ -67,6 +67,7 @@ if __name__ == "__main__":
             "evaluations_per_seed": len(trials[0]["ids"]),
             "mean_final_regret": mean(final),
             "median_final_regret": median(final),
+            "sd_final_regret": stdev(final),
             "optimum_hits": final.count(0),
         }
     print(json.dumps(summary, indent=2, allow_nan=False))

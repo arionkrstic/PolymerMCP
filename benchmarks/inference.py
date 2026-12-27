@@ -26,7 +26,14 @@ def main():
     result = inference.fit(rows, "inverse_variance", bootstrap=200, seed=1)
     elapsed = perf_counter() - start
     summary = {key: result[key] for key in ("status", "warnings", "r1", "r2", "diagnostics")}
-    print(json.dumps(dict(seconds=elapsed, **summary), allow_nan=False))
+    print(
+        json.dumps(
+            dict(
+                seconds=elapsed, intervals=result["joint_uncertainty"]["percentiles_95"], **summary
+            ),
+            allow_nan=False,
+        )
+    )
     if result["status"] != "ok" or len(result["draws"]) != 200:
         raise SystemExit("Incomplete benchmark fit")
 

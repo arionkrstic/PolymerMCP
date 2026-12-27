@@ -227,7 +227,7 @@ if (Path(sys.prefix).resolve() != prefix or not Path(polymermcp.__file__).resolv
 
 def _exercise(root: Path, wheel: Path, work: Path) -> int:
     env = _environment(work)
-    venv = work / "venv"
+    venv = work / "Polymer Δ"
     scripts = venv / ("Scripts" if os.name == "nt" else "bin")
     python = scripts / ("python.exe" if os.name == "nt" else "python")
     cli = scripts / ("polymermcp.exe" if os.name == "nt" else "polymermcp")
@@ -291,6 +291,9 @@ def _exercise(root: Path, wheel: Path, work: Path) -> int:
     env["PATH"] = os.pathsep.join((str(scripts), os.defpath))
     version = str(parse_wheel_filename(wheel.name)[1])
     run("provenance", python, "-I", "-c", _PROBE, venv, version)
+    if os.name == "nt":
+        probe = json.loads(run("windows", python, "-I", "-m", "polymermcp.windows", "--workdir", work))
+        _require(probe == {"ok": True, "unicode_spaced_entrypoint": True}, "windows")
     _require(query("doctor", cli, "doctor").get("ok") is True, "doctor")
     project, backup, restored = work / "project", work / "backup", work / "restored"
     run("init", cli, "init", "--project", project)
