@@ -1,0 +1,155 @@
+# Managed PolymerMCP installs
+
+This is a local operator API, not an MCP tool. It only installs published GitHub releases of
+`arionkrstic/PolymerMCP`. It does not update a checkout, the controller, an activated venv,
+a pip/uv installation, or a project in place. There is no source-build or unsigned fallback.
+
+## Bootstrap and launch
+
+Start with a **separately trusted**, retained CPython 3.12 controller environment containing
+this updater and its dependencies. The base Python must include `venv` and `ensurepip`.
+Use a trusted PATH with a current GitHub CLI (`gh`) supporting the verification flags below.
+The operator must provide working GitHub attestation access for gh. The updater never asks
+for a token. Discovery and asset downloads use public HTTPS, not git or a package index.
+
+Choose a **new absolute directory** in an existing private local parent, separate from the
+controller and every project. Keep the path short on Windows. The following PowerShell
+examples assume the controller Python is at the indicated path; substitute local paths.
+The first call needs a published release matching the contract below.
+
+```powershell
+$control = 'C:\Tools\pm-control\Scripts\python.exe'
+$env:POLYMERMCP_INSTALL_ROOT = 'C:\Tools\pm-managed'
+& $control -I -B -c "import os; from polymermcp.updater import bootstrap; print(bootstrap(root=os.environ['POLYMERMCP_INSTALL_ROOT']))"
+$launcher = Join-Path $env:POLYMERMCP_INSTALL_ROOT 'launcher.py'
+& $control -I -B $launcher --version
+& $control -I -B $launcher serve --project 'C:\Projects\sample'
+& $control -I -B -c "from polymermcp.updater import update; print(update(check=True))"
+```
+
+Configure clients with the **controller interpreter** and the stable arguments `-I -B`,
+`<root>\launcher.py`, then the normal CLI arguments. Keep that interpreter and launcher in
+place. No shell interpolation, PATH modifications, user-site packages or per-version paths
+are needed. The launcher sets `POLYMERMCP_INSTALL_ROOT` for the child, preserves stdio and
+working directory, and returns its exit code. For direct controller API calls, set the
+variable explicitly as above. Bootstrap does not persist any environment settings.
+
+Python signatures (`from polymermcp import updater`):
+
+```text
+updater.bootstrap(*, root: str | Path, version=None, channel="stable", offline=None) -> dict
+updater.update(*, check=False, dry_run=False, version=None, channel="stable", offline=None) -> dict
+updater.rollback() -> dict
+```
+
+- `bootstrap` creates a new root only. No implicit adoption or repair of unknown installs.
+- `update(check=True)` reports GitHub metadata and asset availability only. **Not** proof of
+  authenticity or compatibility. `update(dry_run=True)` verifies both assets and inspects
+  the wheel set for a newer release, without installing or executing it. These options are
+  mutually exclusive. Both use temporary files and the lock, not a pointer change.
+- `update()` installs only a newer release. `version` is an exact bare version, not a URL,
+  tag, range or branch. Use rollback for downgrades. `stable` excludes prereleases;
+  `preview` includes them. Highest supported SemVer wins, not publication order. No silent
+  fallback when its assets are missing, invalid or incompatible.
+- Discovery, bootstrap and verification refuse `offline=True` or `POLYMERMCP_OFFLINE=1`.
+  Only `0`, `false`, `no` or an unset variable permit online access. `offline=False` cannot
+  override an offline environment. No previously downloaded bundle is executed as fallback.
+- `rollback()` requires no network or gh. It rechecks the previous environment's local
+  fingerprint and smoke tests, then swaps current and previous. It can recover from a
+  damaged current environment if the state and previous environment are intact.
+- Successful calls return a JSON-compatible dict with `status` (`installed`, `current`,
+  `available`, `verified`, `updated` or `rolled_back`), `current` (active version after the
+  call), `target` (selected version) and `launcher` (absolute path). Failures raise
+  `polymermcp.domain.Problem`; use `exc.detail`, not subprocess output, for CLI errors.
+
+## Switching, jobs and recovery
+
+`update.lock` is an exclusive, non-waiting filesystem lock. Launcher startup, job registration
+and switching share it. Every running launcher command, including `serve`, has a `busy/`
+marker. Stop servers and finish work before switching. A future dedicated managed `update`
+or `rollback` CLI invocation can exclude only its own process marker. Do not expose these
+operations through the server. For detached workers the integrator must register the full
+job lifetime, including handoff, before releasing the originating command:
+
+```python
+with updater.active_job():
+    run_job_to_completion()
+```
+
+This guard is cooperative. Direct version-interpreter launches or unregistered detached
+workers bypass it. It does not enumerate unrelated processes or open project databases.
+A killed supervisor can leave a blocking marker. Only after stopping all launchers and
+confirming that no worker or job is live, remove that stale marker under `busy/`. Never
+remove an in-use lock. If control files are damaged, bootstrap a different fresh root.
+
+Each candidate is a fresh `versions/<random-id>` venv built at its **final path** (entry
+points must not move). Installation is wheel-only, local, `--no-index --no-deps`, followed
+by `pip check`. Smoke checks run in temporary working and home directories: `--version`
+(last token must match), `doctor --json`, `demo --offline --json` (zero exit, nonempty JSON
+objects, no error or false `ok`). The wheel must provide `polymermcp.cli:main`. No project
+is selected, initialized, backed up, migrated or restored during switching. Project schema
+backward compatibility is a release responsibility, not a rollback guarantee.
+
+Only after validation does one flushed, atomic `state.json` replacement publish both
+references. Ordinary failures clean up the candidate and retain the prior pointer. Interrupted
+operations can leave unreferenced files. There is no automatic garbage collection. Only the
+immediately previous version is selectable. The launcher hashes the selected tree before
+execution; keep environments immutable. This costs a full environment read. Local fingerprints
+detect corruption, **not** an attacker who can rewrite the controller, launcher or state.
+Protect those files, the install parent, interpreter and gh with OS permissions.
+
+## Release workflow contract for the integrator
+
+1. Use `.github/workflows/release.yml` **in `arionkrstic/PolymerMCP`**, on GitHub-hosted
+   runners triggered directly by a protected, immutable tag push `refs/tags/vX.Y.Z`. The
+   supported SemVer subset is three decimal components with optional `-alpha.N`, `-beta.N`
+   or `-rc.N`; each number is 1–9 digits with no leading zero except `0`. No build suffix.
+   Match the GitHub `prerelease` flag to the suffix. Match package/CLI versions (PEP 440
+   spelling such as `1.2.0rc1` is accepted for the wheel and CLI). Publish a non-draft
+   release only when all target artifacts and attestations are ready. The updater pages
+   `/repos/arionkrstic/PolymerMCP/releases` (100/page, must finish within 20 pages).
+2. For each supported native CPython 3.12 target, obtain `P = sysconfig.get_platform()`
+   (e.g. `win-amd64`). Produce exactly one `polymermcp-cp312-P.zip` and matching
+   `polymermcp-cp312-P.json`. ZIP root: the PolymerMCP wheel and the complete locked,
+   hash-checked runtime wheel closure for that target, one compatible wheel per distribution.
+   No directories, scripts, archives of source, lockfile commands or setup hooks. At most
+   512 entries and 1 GiB each for the ZIP and the sum of wheel sizes. Test the actual
+   bundle on the target. The publisher is responsible for the contents of all wheels.
+3. Write a UTF-8 JSON object (at most 16 KiB) with **exactly** these fields. Example
+   placeholders for size and SHA-256 must be replaced with values over the final ZIP bytes:
+
+   ```json
+   {
+     "schema": 1,
+     "version": "1.2.0",
+     "platform": "win-amd64",
+     "python": ">=3.12,<3.13",
+     "size": 12345,
+     "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+   }
+   ```
+
+4. Grant the attesting job `id-token: write`, `attestations: write` and `contents: read`;
+   give the publishing job `contents: write`. Pin actions to reviewed commits. Generate
+   GitHub artifact build provenance (SLSA v1) with **both exact files** as subjects, e.g.
+   `actions/attest-build-provenance` with `subject-path` covering both. Upload these same
+   unmodified bytes as named GitHub release assets. Do not sign from a branch, a different
+   workflow identity or a self-hosted runner. No release-controlled URLs are followed.
+5. Before rollout, validate the production gh version and both published subjects using
+   the verifier policy below (substitute `<file>` and `<tag>`, including `v`):
+
+   ```text
+   gh attestation verify <file> --repo arionkrstic/PolymerMCP
+     --signer-workflow arionkrstic/PolymerMCP/.github/workflows/release.yml
+     --source-ref refs/tags/<tag>
+     --cert-identity https://github.com/arionkrstic/PolymerMCP/.github/workflows/release.yml@refs/tags/<tag>
+     --cert-oidc-issuer https://token.actions.githubusercontent.com
+     --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
+   ```
+
+The updater authenticates the manifest before trusting its fields, checks the bundle length
+and SHA-256, then authenticates the bundle before opening it. No installation or candidate
+execution precedes these checks. Missing tooling, timeout or verification failure is fatal.
+`tests/test_updater.py` replaces transport and attestation verification **only in tests**
+with exact synthetic bytes keyed by tag and filename. The two-version test runs real local
+venvs and small fixture CLIs, not real releases, GitHub authorization or production signing.

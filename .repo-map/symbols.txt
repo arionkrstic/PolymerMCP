@@ -8,6 +8,7 @@ docs/kinetics.md:-
 docs/screen.md:-
 docs/server.md:-
 docs/store.md:-
+docs/updater.md:-
 examples/generate.py:6 function example
 pyproject.toml:-
 src/polymermcp/__init__.py:-
@@ -123,6 +124,42 @@ src/polymermcp/store.py:293 method backup
 src/polymermcp/store.py:303 function _checksum
 src/polymermcp/store.py:309 function _publish
 src/polymermcp/store.py:329 function restore
+src/polymermcp/updater.py:47 function _require
+src/polymermcp/updater.py:52 function _boundary
+src/polymermcp/updater.py:54 function call
+src/polymermcp/updater.py:79 function _read_json
+src/polymermcp/updater.py:80 function unique
+src/polymermcp/updater.py:88 function _request
+src/polymermcp/updater.py:95 function _select
+src/polymermcp/updater.py:123 class _Redirects
+src/polymermcp/updater.py:124 method redirect_request
+src/polymermcp/updater.py:139 function _download
+src/polymermcp/updater.py:152 function _discover
+src/polymermcp/updater.py:166 function _verify
+src/polymermcp/updater.py:205 function _digest
+src/polymermcp/updater.py:210 function _fetch
+src/polymermcp/updater.py:252 function _wheels
+src/polymermcp/updater.py:288 function _python
+src/polymermcp/updater.py:292 function _cli
+src/polymermcp/updater.py:296 function _run
+src/polymermcp/updater.py:333 function _install
+src/polymermcp/updater.py:362 function _smoke
+src/polymermcp/updater.py:377 function _tree
+src/polymermcp/updater.py:392 function _root
+src/polymermcp/updater.py:398 function _state
+src/polymermcp/updater.py:423 function _environment
+src/polymermcp/updater.py:427 function _validated
+src/polymermcp/updater.py:434 function _locked
+src/polymermcp/updater.py:465 function _register_job
+src/polymermcp/updater.py:474 function active_job
+src/polymermcp/updater.py:484 function _launch
+src/polymermcp/updater.py:506 function _commit
+src/polymermcp/updater.py:519 function _result
+src/polymermcp/updater.py:528 function _online
+src/polymermcp/updater.py:537 function _upgrade
+src/polymermcp/updater.py:568 function bootstrap
+src/polymermcp/updater.py:587 function update
+src/polymermcp/updater.py:602 function rollback
 tests/test_foundation.py:8 function test_contract
 tests/test_foundation.py:16 function test_physical_rows
 tests/test_foundation.py:33 function test_doctor
@@ -234,3 +271,23 @@ tests/test_store.py:194 function test_json_corruption
 tests/test_store.py:205 function test_publication_failure_removes_partial_backup
 tests/test_store.py:210 function fail_catalog
 tests/test_store.py:221 function test_snapshot_restore_and_no_clobber
+tests/test_updater.py:22 function isolated
+tests/test_updater.py:31 function release
+tests/test_updater.py:40 function wheelhouse
+tests/test_updater.py:78 function publisher
+tests/test_updater.py:82 function publish
+tests/test_updater.py:98 function download
+tests/test_updater.py:111 function verify
+tests/test_updater.py:121 function test_unmanaged_offline_and_nonempty_are_not_adopted
+tests/test_updater.py:136 function test_selection
+tests/test_updater.py:156 function test_real_verifier_arguments
+tests/test_updater.py:161 function fail
+tests/test_updater.py:180 function test_reject_ambiguous_manifest
+tests/test_updater.py:190 function test_no_scripts_or_paths
+tests/test_updater.py:201 function test_untrusted_or_incompatible_never_installs
+tests/test_updater.py:221 function test_two_version_install_and_rollback
+tests/test_updater.py:239 function launch
+tests/test_updater.py:287 function unavailable
+tests/test_updater.py:320 function test_atomic_replace_failure_keeps_original
+tests/test_updater.py:324 function deny
+tests/test_updater.py:334 function test_failed_smoke_preserves_pointer
