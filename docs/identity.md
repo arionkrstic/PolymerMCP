@@ -1,4 +1,6 @@
-# Linear identity (`linear-v1`)
+# Linear identity (`linear-v2`)
+
+Version 2 preserves independent diene directions when explicit hydrogen atoms are removed. The change intentionally separates all new IDs from development-era `linear-v1` IDs. Retain original records; review stereochemistry and register again before linking a new ID. No automatic migration or merge is performed.
 
 Registration computes a local identifier for a **declaration**, not proof that two
 samples are the same polymer. The functions are pure catalog inputs: they do not

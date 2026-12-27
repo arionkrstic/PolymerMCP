@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import anyio
@@ -11,10 +12,10 @@ from mcp.server.lowlevel import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import McpError
-from pydantic import AnyUrl, TypeAdapter
+from pydantic import AnyUrl, TypeAdapter, ValidationError
 
 from . import __version__
-from .domain import Identifier, Problem
+from .domain import Identifier, Pair, Problem
 from .ingestion import MAX_BYTES
 
 _ARTIFACT_PREFIX = "polymer://artifacts/"
@@ -206,15 +207,24 @@ def schemas() -> list[dict]:
     ]
 
 
-def _bounded(text: str) -> str:
-    if len(text.encode("utf-8")) > MAX_BYTES:
-        raise Problem("too_large", "Content exceeds 4 MiB")
+def _bounded(text: str, message: str = "Content exceeds 4 MiB") -> str:
+    if len(text) > MAX_BYTES or len(text.encode("utf-8")) > MAX_BYTES:
+        raise Problem("too_large", message)
     return text
 
 
 def _error(problem: Problem) -> types.CallToolResult:
     text = json.dumps({"error": problem.detail}, allow_nan=False)
     return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=text)])
+
+
+async def _run_sync[T](func: Callable[..., T], *args: object) -> T:
+    try:
+        return await anyio.to_thread.run_sync(func, *args)
+    finally:
+        # The worker is shielded. If MCP already acknowledged cancellation, don't
+        # send a second reply when the worker returns or raises a service error.
+        await anyio.lowlevel.checkpoint_if_cancelled()
 
 
 def _server(project: Path) -> Server:
@@ -234,19 +244,31 @@ def _server(project: Path) -> Server:
                 raise Problem("unknown_tool", "Tool is not available")
             if not Draft202012Validator(tool.inputSchema).is_valid(arguments):
                 raise Problem("validation", "Arguments do not match the tool schema")
-            # JSON Schema's `$` also matches before a trailing newline in Python.
-            if "artifact_id" in arguments and not _ID_PATTERN.fullmatch(arguments["artifact_id"]):
-                raise Problem("validation", "Invalid artifact ID", ["artifact_id"])
+            for field, value in arguments.items():
+                spec = tool.inputSchema["properties"][field]
+                # Python's `$` also matches before a trailing newline.
+                if spec == _ID and not _ID_PATTERN.fullmatch(value):
+                    raise Problem("validation", "Invalid identifier", [field])
+                # JSON Schema accepts 1.0 as an integer; the store and fit require int.
+                if spec["type"] == "integer":
+                    arguments[field] = int(value)
+            if "pair" in arguments:
+                try:
+                    Pair.model_validate(arguments["pair"])
+                except ValidationError:
+                    raise Problem("validation", "Use two distinct monomer IDs", ["pair"]) from None
             if name == "poly_stage":
                 _bounded(arguments["csv"])
             from .service import call
 
-            envelope = await anyio.to_thread.run_sync(call, project, name, arguments)
+            envelope = await _run_sync(call, project, name, arguments)
             if not Draft202012Validator(tool.outputSchema).is_valid(envelope):
                 raise Problem("internal", "Service response does not match the tool schema")
             text = json.dumps(envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
             if name == "poly_artifact":
                 _bounded(text)
+            elif name == "poly_result":
+                _bounded(text, "Result exceeds 4 MiB; use the local polymermcp result command")
             return types.CallToolResult(
                 structuredContent=envelope, content=[types.TextContent(type="text", text=text)]
             )
@@ -280,7 +302,7 @@ def _server(project: Path) -> Server:
         try:
             from .service import resource
 
-            text = await anyio.to_thread.run_sync(resource, project, artifact_id)
+            text = await _run_sync(resource, project, artifact_id)
             return [ReadResourceContents(content=_bounded(text), mime_type="text/plain")]
         except Problem as exc:
             code = -32002 if exc.detail["code"] == "not_found" else types.INVALID_PARAMS

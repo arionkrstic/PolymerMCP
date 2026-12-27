@@ -3,6 +3,7 @@
 import csv
 import io
 import math
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
@@ -24,6 +25,20 @@ def number(s: str) -> float:
     if not math.isfinite(x):
         raise ValueError("Expected a finite number")
     return x
+
+
+def observation_number(row: dict[str, str], field: str) -> float:
+    try:
+        value = number(row[field])
+        # Rounding to an inclusive endpoint can hide an out-of-range CSV fraction.
+        if field not in ("f0", "F") or value not in (0, 1):
+            return value
+        exact = Decimal(row[field])
+    except (ValueError, InvalidOperation) as exc:
+        raise ValueError(f"{field}: Expected a finite number") from exc
+    if not 0 <= exact <= 1:
+        raise ValueError(f"{field}: Expected a fraction between 0 and 1")
+    return value
 
 
 def measurement(fmt: str, row: dict[str, Any]) -> dict:
@@ -61,21 +76,41 @@ def parse_csv(raw: bytes, fmt: str, *, standard: bool = False) -> dict:
         raise Problem(
             "validation", "Choose a supported profile and a nonempty UTF-8 CSV up to 4 MiB"
         )
+    errors: list[str] = []
+    start = 1
     try:
-        reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)
-        fields = reader.fieldnames or []
+        reader = csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)
+        fields = next(reader, [])
         required = set(COLUMNS[fmt].split(","))
         if len(set(fields)) != len(fields) or not required.issubset(fields) or "" in fields:
-            raise Problem("validation", "Check duplicate or missing headers: " + COLUMNS[fmt])
-        errors: list[str] = []
+            raise Problem(
+                "validation",
+                "Check duplicate or missing headers: " + COLUMNS[fmt],
+                ["1: Duplicate or missing headers"],
+            )
+        allowed = required | ({"detection_limit"} if fmt == "campaign_v1" else set())
+        for field in fields:
+            if field not in allowed:
+                raise Problem(
+                    "validation",
+                    "Check headers: " + COLUMNS[fmt],
+                    [f"1: Unexpected column {field[:80]!r} for {fmt}"],
+                )
         rows: list[dict] = []
         context: dict[str, Any] = {"format": fmt}
         seen: dict[str, tuple] = {}
-        for line in reader:
+        while True:
+            # csv.reader counts physical lines consumed, including quoted newlines.
+            start = reader.line_num + 1
+            values = next(reader, None)
+            if values is None:
+                break
+            if not values:
+                continue
             try:
-                if None in line or None in line.values():
+                if len(values) != len(fields):
                     raise ValueError("Column count differs from header")
-                row = {k: v.strip() for k, v in line.items()}
+                row = {k: v.strip() for k, v in zip(fields, values, strict=True)}
                 missing = [
                     k for k in sorted(required - {"dF", "responses", "reason"}) if not row[k]
                 ]
@@ -88,10 +123,10 @@ def parse_csv(raw: bytes, fmt: str, *, standard: bool = False) -> dict:
                     observation = Observation(
                         run_id=row["run_id"],
                         group=row["group"],
-                        f0=number(row["f0"]),
-                        X=number(row["X"]),
-                        F=number(row["F"]),
-                        dF=number(row["dF"]) if row["dF"] else None,
+                        f0=observation_number(row, "f0"),
+                        X=observation_number(row, "X"),
+                        F=observation_number(row, "F"),
+                        dF=observation_number(row, "dF") if row["dF"] else None,
                     )
                     if not rows:
                         context.update(pair=pair, conditions=row["conditions"], standard=standard)
@@ -104,9 +139,11 @@ def parse_csv(raw: bytes, fmt: str, *, standard: bool = False) -> dict:
                 else:
                     rows.append(measurement(fmt, row))
             except ValidationError as exc:
-                errors.append(f"{reader.line_num}: {exc.errors()[0]['msg']}")
+                error = exc.errors()[0]
+                field = f"{error['loc'][0]}: " if error["loc"] else ""
+                errors.append(f"{start}: {field}{error['msg']}")
             except (ValueError, OverflowError) as exc:
-                errors.append(f"{reader.line_num}: {str(exc)[:120]}")
+                errors.append(f"{start}: {str(exc)[:120]}")
         if errors:
             raise Problem(
                 "validation",
@@ -116,5 +153,8 @@ def parse_csv(raw: bytes, fmt: str, *, standard: bool = False) -> dict:
         if not rows:
             raise Problem("validation", "CSV contains no observations")
         return {**context, "rows": rows}
-    except (UnicodeDecodeError, csv.Error) as exc:
+    except csv.Error as exc:
+        errors.append(f"{start}: {exc}")
+        raise Problem("validation", "Malformed UTF-8 CSV: " + str(exc), errors[:100]) from exc
+    except UnicodeDecodeError as exc:
         raise Problem("validation", "Malformed UTF-8 CSV: " + str(exc)) from exc

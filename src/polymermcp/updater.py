@@ -177,8 +177,6 @@ def _verify(path, tag):
         str(path),
         "--repo",
         REPO,
-        "--signer-workflow",
-        WORKFLOW,
         "--source-ref",
         ref,
         "--cert-identity",

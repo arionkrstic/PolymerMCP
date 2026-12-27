@@ -9,7 +9,7 @@ from rdkit import Chem, rdBase
 
 from .domain import Problem
 
-_POLICY = "linear-v1"
+_POLICY = "linear-v2"
 _BONDS = (Chem.BondType.SINGLE, Chem.BondType.DOUBLE, Chem.BondType.TRIPLE, Chem.BondType.AROMATIC)
 
 
@@ -37,6 +37,8 @@ def _check_notation(smiles: str, field: str) -> None:
     # RDKit can silently prefer the first bond in e.g. C=1CCCCC-1. Ignore
     # bracket contents (including maps) and allow ring numbers to be reused.
     backbone = re.sub(r"\[[^\]]*\]", "A", smiles)
+    if any(token in backbone for token in ("~", "->", "<-")):
+        raise Problem("unsupported_smiles", "Unsupported or ambiguous bond", [field])
     if "%(" in backbone:
         raise Problem("unsupported_smiles", "Use one- or two-digit ring labels", [field])
     opened = {}
@@ -107,10 +109,52 @@ def _attachments(mol: Chem.Mol, field: str) -> list[dict]:
     return result
 
 
-def _normalized(mol: Chem.Mol, smiles: str, field: str, stereo: str) -> tuple[Chem.Mol, str]:
+def _remove_hs(mol: Chem.Mol) -> Chem.Mol:
     params = Chem.RemoveHsParameters()
     params.removeMapped = False
     graph = Chem.RemoveHs(mol, params)
+    if graph.GetNumAtoms() != mol.GetNumAtoms():
+        # Two independently directed H bonds on a diene can collapse onto one
+        # shared bond. Rebuild directions from the retained E/Z assignments,
+        # without adding directions across intentionally unspecified alkenes.
+        plain = [b for b in graph.GetBonds() if b.GetBondDir() == Chem.BondDir.NONE]
+        Chem.SetDoubleBondNeighborDirections(graph)
+        for bond in plain:
+            bond.SetBondDir(Chem.BondDir.NONE)
+        Chem.AssignStereochemistry(graph, cleanIt=True, force=True)
+    return graph
+
+
+def _assigned_double_bonds(mol: Chem.Mol) -> list[bool]:
+    # H removal preserves the relative order of double bonds, not their indices.
+    return [
+        bond.GetStereo() != Chem.BondStereo.STEREONONE
+        for bond in mol.GetBonds()
+        if bond.GetBondType() == Chem.BondType.DOUBLE
+    ]
+
+
+def _has_unassigned_stereo(graph: Chem.Mol) -> bool:
+    # FindPotentialStereo alone misses some map-distinguished substituents
+    # and alkenes with isotopic H. The bond probe marks its input in place.
+    probe = Chem.Mol(graph)
+    Chem.AssignStereochemistry(probe, force=True, flagPossibleStereoCenters=True)
+    Chem.FindPotentialStereoBonds(probe)
+    return (
+        any(b.GetStereo() == Chem.BondStereo.STEREOANY for b in probe.GetBonds())
+        or any(
+            a.HasProp("_ChiralityPossible") and a.GetChiralTag() == Chem.ChiralType.CHI_UNSPECIFIED
+            for a in probe.GetAtoms()
+        )
+        or any(
+            item.specified != Chem.StereoSpecified.Specified
+            for item in Chem.FindPotentialStereo(graph)
+        )
+    )
+
+
+def _normalized(mol: Chem.Mol, smiles: str, field: str, stereo: str) -> tuple[Chem.Mol, str]:
+    graph = _remove_hs(mol)
     canonical = Chem.MolToSmiles(graph, canonical=True, isomericSmiles=True)
     if len(canonical) > 1024:
         raise Problem("invalid_smiles", "Normalized SMILES exceeds 1024 characters", [field])
@@ -120,6 +164,15 @@ def _normalized(mol: Chem.Mol, smiles: str, field: str, stereo: str) -> tuple[Ch
     if (
         len(re.findall("@@?", smiles)) != len(re.findall("@@?", canonical))
         or smiles.count("/") + smiles.count("\\") != len(directions)
+        or _assigned_double_bonds(mol) != _assigned_double_bonds(graph)
+        # RDKit can treat the explicit and implicit H in =C/[H] as distinct.
+        or any(
+            atom.GetAtomicNum() == 1
+            and not (atom.GetIsotope() or atom.GetAtomMapNum() or atom.GetFormalCharge())
+            and bond.GetOtherAtom(atom).GetTotalNumHs()
+            for bond in directions
+            for atom in (bond.GetBeginAtom(), bond.GetEndAtom())
+        )
         or any(
             not any(
                 neighbor.GetStereo() != Chem.BondStereo.STEREONONE
@@ -130,9 +183,7 @@ def _normalized(mol: Chem.Mol, smiles: str, field: str, stereo: str) -> tuple[Ch
         )
     ):
         raise Problem("invalid_stereo", "Invalid or incomplete stereo markers", [field])
-    if stereo == "specified" and any(
-        item.specified != Chem.StereoSpecified.Specified for item in Chem.FindPotentialStereo(graph)
-    ):
+    if stereo == "specified" and _has_unassigned_stereo(graph):
         raise Problem("invalid_stereo", "Unassigned stereo in a specified unit", [field])
     return graph, canonical
 
@@ -152,10 +203,11 @@ def _asymmetric(mol: Chem.Mol) -> bool:
 
 def _without_maps(mol: Chem.Mol) -> str:
     """Duplicate guard only: never use this graph to construct an identifier."""
-    copy = Chem.Mol(mol)
+    # Expand rather than remove H: map-only distinctions disappear, but
+    # directions on separate H bonds never have to share a chain bond.
+    copy = Chem.AddHs(mol)
     for atom in copy.GetAtoms():
         atom.SetAtomMapNum(0)
-    copy = Chem.RemoveHs(copy)
     Chem.AssignStereochemistry(copy, cleanIt=True, force=True)
     return Chem.MolToSmiles(copy)
 

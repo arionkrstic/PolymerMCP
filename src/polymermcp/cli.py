@@ -5,6 +5,8 @@ import json
 import os
 import sys
 import tempfile
+from contextlib import ExitStack
+from itertools import takewhile
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,8 +16,13 @@ from .ingestion import COLUMNS, MAX_BYTES, parse_csv
 from .store import Project, restore
 
 
-def parser():
-    p = argparse.ArgumentParser(
+class _JsonParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Problem("invalid_input", message)
+
+
+def parser(parser_class=argparse.ArgumentParser):
+    p = parser_class(
         prog="polymermcp",
         description="Analyze a closed binary batch locally. Add --project DIR and --json to any command.",
         allow_abbrev=False,
@@ -112,6 +119,28 @@ def load(path: Path) -> bytes:
     return data
 
 
+def _load_json(path: Path):
+    try:
+        return json.loads(load(path))
+    except RecursionError as exc:
+        raise Problem("invalid_input", "JSON nesting is too deep") from exc
+
+
+def _reserve_output(out: Path, cleanup: ExitStack) -> None:
+    # Reserve before the service records a report. Only undo directories we created.
+    missing = [out]
+    try:
+        for parent in out.parents:
+            if parent.exists():
+                break
+            missing.append(parent)
+        for path in reversed(missing):
+            path.mkdir()
+            cleanup.callback(path.rmdir)
+    except OSError as exc:
+        raise Problem("invalid_input", f"Choose a new directory for --out: {exc}") from exc
+
+
 def dispatch(project: Path | None, op: str, a: dict):
     from .service import call, work
 
@@ -175,7 +204,11 @@ def dispatch(project: Path | None, op: str, a: dict):
         pair = a.pop("pair")
         a.update(pair={"m1_id": pair[0], "m2_id": pair[1]}, f10=a.pop("f0"))
     if op == "register":
-        a = json.loads(load(a["file"]))
+        a = _load_json(a["file"])
+        if not isinstance(a, dict) or a.keys() != {"architecture", "units", "stereo"}:
+            raise Problem(
+                "invalid_input", "Supply a JSON object with only architecture, units and stereo"
+            )
     if op in ("ingest", "stage"):
         raw = load(a["file"])
         if op == "ingest":
@@ -202,37 +235,54 @@ def dispatch(project: Path | None, op: str, a: dict):
     if op == "fit":
         a["pair"] = Project(root).get(a["table_id"])["data"].get("pair")
     if op == "suggest":
-        a["grid"] = json.loads(load(a["grid"]))
+        a["grid"] = _load_json(a["grid"])
         op = "information"
-    out = a.pop("out", None)
+    if op == "export":
+        p = Project(root)
+        out = a.pop("out")
+        with ExitStack() as cleanup:
+            _reserve_output(out, cleanup)
+            data = call(root, op, a, background=False)
+            for name, art in data["result"]["artifacts"].items():
+                path = out / name
+                with path.open("xb") as stream:
+                    cleanup.callback(path.unlink)
+                    stream.write(p.read(art))
+            cleanup.pop_all()
+            return data
     bg = a.pop("background", False)
     data = call(root, op, a, background=bg)
     if op == "fit" and not bg:
         job_id = data["result"]["job_id"]
-        fit = call(root, "result", {"job_id": job_id})
+        try:
+            fit = call(root, "result", {"job_id": job_id})
+        except Problem as exc:
+            # A submitted fit still has an inspectable ID if the worker slot was busy.
+            reason = "No fit is available." if exc.detail["code"] == "cancelled" else str(exc)
+            message = f"Job {job_id} ({data['result']['state']}): {reason}"
+            raise Problem(**{**exc.detail, "message": message}) from exc
         data["result"].update(
             {k: fit["result"][k] for k in ("r1", "r2", "status", "joint_uncertainty")}
         )
         data["warnings"] = fit["warnings"]
-    if op == "export":
-        p = Project(root)
-        out.mkdir(parents=True, exist_ok=False)
-        for name, art in data["result"]["artifacts"].items():
-            with (out / name).open("xb") as stream:
-                stream.write(p.read(art))
     return data
 
 
 def main() -> int:
     for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ.setdefault(k, "1")
-    common = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    # Even the common parser can fail before returning its --json flag.
+    json_mode = "--json" in takewhile(lambda arg: arg != "--", sys.argv[1:])
+    parser_class = _JsonParser if json_mode else argparse.ArgumentParser
+    common = parser_class(add_help=False, allow_abbrev=False)
     common.add_argument("--project", type=Path)
     common.add_argument("--json", action="store_true")
-    options, rest = common.parse_known_args()
-    args = vars(parser().parse_args(rest))
-    name = args.pop("command")
+    job_id = None
     try:
+        options, rest = common.parse_known_args()
+        args = vars(parser(parser_class).parse_args(rest))
+        name = args.pop("command")
+        job_id = args.get("job_id")
         data = dispatch(options.project, name, args)
         if data is None:
             return 0
@@ -253,16 +303,24 @@ def main() -> int:
             print(json.dumps(data, indent=None if options.json else 2, allow_nan=False))
         return 1 if name == "replay" and not data["result"]["matched"] else 0
     except (ValueError, KeyError, OSError, TypeError, ImportError, OverflowError) as exc:
-        problem = (
-            exc
-            if isinstance(exc, Problem)
-            else Problem(
+        if isinstance(exc, Problem):
+            problem = exc
+            if job_id and exc.detail["code"] == "cancelled":
+                message = f"Job {job_id} was cancelled. No fit is available."
+                problem = Problem(**{**exc.detail, "message": message})
+        elif isinstance(exc, FileNotFoundError) and exc.args and isinstance(exc.args[0], Path):
+            # Project raises FileNotFoundError(catalog_path), without an OS diagnostic.
+            problem = Problem(
+                "invalid_input",
+                f"Project not found: {exc}. Check --project or run polymermcp init --project DIR.",
+            )
+        else:
+            problem = Problem(
                 "invalid_input", str(exc) or "Check project, file, dependencies and inputs"
             )
-        )
         print(
             json.dumps(problem.detail)
-            if options.json
+            if json_mode
             else str(problem) + "\n" + "\n".join(problem.detail["fields"]),
             file=sys.stderr,
         )

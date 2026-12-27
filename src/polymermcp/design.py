@@ -4,7 +4,10 @@ import json
 from collections.abc import Callable
 from copy import deepcopy
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from fractions import Fraction as Rational
+from functools import cached_property
 from importlib.metadata import PackageNotFoundError, version
+from math import lcm
 from threading import Lock
 from typing import Annotated, Literal
 
@@ -47,44 +50,65 @@ def _validate[T: Record](model: type[T], **fields) -> T:
 def _predictions(f, x, ratios):
     """Differentiate the whole paired vector, never crossing a zero ratio."""
     prediction = cumulative_many(f, x, *ratios)
-    jac = np.empty((len(f), 2))
+    jac = np.zeros((len(f), 2))
+    # At constant feed, differencing nearly equal predictions can manufacture
+    # a second direction. Linearize df/dt = f - F_instant, t = -log(1-X):
+    # the feed sensitivity has decay rate k/(1+k) and forcing along (f, f-1).
+    k = (ratios[0] - 1) * f
+    other = (ratios[1] - 1) * (1 - f)
+    fixed = np.isclose(k, other, rtol=8 * np.finfo(float).eps, atol=0)
+    # For unstable fixed points, initial roundoff can grow as fast as 1/(1-X).
+    fixed &= (k >= 0) | (abs(k - other) <= _RANK_TOL * (1 - x))
+    if fixed.any():
+        u, conversion, a = f[fixed], x[fixed], k[fixed]
+        t = -np.log1p(-conversion)
+        z = -(a / (1 + a)) * t
+        factor = np.divide(np.expm1(z), z, out=np.ones_like(z), where=z != 0)
+        scale = u * (1 - u) / (1 + a) * (1 - conversion) * (t / conversion) * factor
+        jac[fixed] = scale[:, None] * np.column_stack((u, u - 1))
+
+    moving = ~fixed & (f > 0) & (f < 1)
+    if not moving.any():
+        return prediction, jac
     for axis, r in enumerate(ratios):
         h = np.cbrt(np.finfo(float).eps) * max(1, r)
 
         def shifted(step, axis=axis):
             pair = list(ratios)
             pair[axis] += step
-            return cumulative_many(f, x, *pair)
+            return cumulative_many(f[moving], x[moving], *pair)
 
         plus = shifted(h)
         if r > h:
-            jac[:, axis] = (plus - shifted(-h)) / (2 * h)
+            jac[moving, axis] = (plus - shifted(-h)) / (2 * h)
         else:
-            jac[:, axis] = (4 * (plus - prediction) - (shifted(2 * h) - prediction)) / (2 * h)
+            base = prediction[moving]
+            jac[moving, axis] = (4 * (plus - base) - (shifted(2 * h) - base)) / (2 * h)
     return prediction, jac
 
 
 def _scores(f, x, sd, n, ratios):
     prediction, jac = _predictions(f, x, ratios)
-    weighted = jac / sd[:, None]
     # Work with the weighted Jacobian, not the squared condition number of J.T @ J.
-    base = weighted[:n]
+    base = jac[:n] / sd[:n, None]
     _, s, axes = np.linalg.svd(base, full_matrices=n < 2)
     if not np.isfinite(s).all():
         raise Problem("numerical_failure", "Nonfinite singular value")
     rank = int(np.count_nonzero(s > s.max(initial=0) * _RANK_TOL))
-    candidates = weighted[n:] @ axes.T
+    candidates = jac[n:] @ axes.T
     if rank == 2:
-        # Matrix determinant lemma: det(I + w w.T)/det(I) = 1 + w.T inv(I) w.
-        leverage_sd = np.linalg.norm(candidates / s, axis=1)
-        gains = np.log1p(leverage_sd**2)
-        sigma = leverage_sd * sd[n:]
+        # Mean uncertainty is independent of candidate noise. Evaluate the
+        # determinant lemma in log space without squaring extreme leverages.
+        sigma = np.hypot.reduce(candidates / s, axis=1)
+        with np.errstate(divide="ignore"):  # log(0) gives zero gain for pure feeds
+            gains = np.logaddexp(0, 2 * (np.log(sigma) - np.log(sd[n:])))
         return prediction[n:], rank, np.full(len(gains), 2), gains, sigma
 
     # A row can recover at most one dimension. Score its new direction, not a
     # fictitious finite log gain from an arbitrary diagonal regularizer.
-    lengths = np.linalg.norm(candidates, axis=1)
-    novel = np.linalg.norm(candidates[:, rank:], axis=1)
+    candidates /= sd[n:, None]
+    lengths = np.hypot.reduce(candidates, axis=1)
+    novel = np.hypot.reduce(candidates[:, rank:], axis=1)
     improves = novel > _RANK_TOL * np.maximum(lengths, s.max(initial=0))
     return prediction[n:], rank, rank + improves, np.where(improves, novel, lengths), None
 
@@ -204,8 +228,12 @@ def _finite_space(config, feasible):
                     "infeasible", "Invalid bounds or rounded value outside bounds", [name]
                 )
             values[name] = value
-        if feasible is not None and not feasible(values.copy()):
-            raise Problem("infeasible", "Rounded candidate violates a constraint")
+        if feasible is not None:
+            decision = feasible(values.copy())
+            if not isinstance(decision, (bool, np.bool_)):
+                raise Problem("invalid_input", "Feasibility predicate must return a boolean")
+            if not decision:
+                raise Problem("infeasible", "Rounded candidate violates a constraint")
         key = tuple(values.values())
         if candidate.id in space or key in seen:
             raise Problem("duplicate", "Duplicate ID or rounded settings")
@@ -268,14 +296,20 @@ def _optimizer(pool, observed, response):
     def kernel(a, b):
         return np.exp(-_dist2(a, b) / (2 * 0.25**2))
 
-    response = response / max(np.abs(response).max(), 1e-300)
+    # Remove a common offset before scaling; subtraction is safe for like signs.
+    if response.min() >= 0 or response.max() <= 0:
+        response = response - response[0]
+    response = response / (np.abs(response).max() or 1)
     y = response - response.mean()
-    y /= max(y.std(), 1e-12)
+    y /= y.std() or 1
     lower = np.linalg.cholesky(kernel(observed, observed) + 1e-6 * np.eye(len(y)))
     cross = np.linalg.solve(lower, kernel(observed, pool))
     mean = cross.T @ np.linalg.solve(lower, y)
     std = np.sqrt(np.maximum(0, 1 - np.sum(cross**2, axis=0)))
-    return int(np.argmax(mean + 2 * std))
+    # The pool is already in seeded order. A symmetric solve can differ by ulps.
+    ucb = mean + 2 * std
+    tied = np.isclose(ucb, ucb.max(), rtol=32 * np.finfo(float).eps, atol=0)
+    return int(np.argmax(tied))
 
 
 class Campaign:
@@ -337,6 +371,21 @@ class Campaign:
             ]
         )
 
+    @cached_property
+    def _lattice(self):
+        # Maximin only compares distances. Clear the common denominators of
+        # normalized decimal coordinates so ties are exact, even far from lower.
+        widths = {
+            k: Rational(str(p.upper)) - Rational(str(p.lower))
+            for k, p in self._config.parameters.items()
+        }
+        coords = {
+            i: [Rational(str(c.values[k])) / w for k, w in widths.items()]
+            for i, c in self._space.items()
+        }
+        scale = lcm(*(v.denominator for row in coords.values() for v in row))
+        return {i: [int(v * scale) for v in row] for i, row in coords.items()}
+
     def _select(self, preset):
         free = [i for i in self._ids if i not in self._pending and i not in self._completed]
         if not free:
@@ -349,10 +398,17 @@ class Campaign:
             raise Problem("unavailable", "Unknown preset")
         if preset == "random" or not used:
             return free[0]
-        pool = self._matrix(free)
         if preset == "maximin" or (preset == "optimizer" and len(self._completed) < 3):
-            distance = _dist2(pool, self._matrix(used)).min(axis=1)
-            return free[int(distance.argmax())]
+            coords = self._lattice
+
+            def distance(i):
+                return min(
+                    sum((x - y) ** 2 for x, y in zip(coords[i], coords[j], strict=True))
+                    for j in used
+                )
+
+            return max(free, key=distance)
+        pool = self._matrix(free)
         response = np.array([m["value"] for m in self._completed.values()])
         if self._config.direction == "minimize":
             response = -response

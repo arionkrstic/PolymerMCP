@@ -143,7 +143,6 @@ Protect those files, the install parent, interpreter and gh with OS permissions.
 
    ```text
    gh attestation verify <file> --repo arionkrstic/PolymerMCP
-     --signer-workflow arionkrstic/PolymerMCP/.github/workflows/release.yml
      --source-ref refs/tags/<tag>
      --cert-identity https://github.com/arionkrstic/PolymerMCP/.github/workflows/release.yml@refs/tags/<tag>
      --cert-oidc-issuer https://token.actions.githubusercontent.com

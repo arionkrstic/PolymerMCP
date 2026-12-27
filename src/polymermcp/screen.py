@@ -3,6 +3,7 @@
 import hashlib
 import json
 import platform
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Literal
@@ -95,6 +96,9 @@ class _Descriptor:
 
 def _describe(row: _Query) -> _Descriptor:
     invalid = Problem("unsupported_repeat", "Expected a neutral repeat with two terminal * bonds")
+    # Check isotope, map and charge syntax before RDKit removes H or treats zero as unset.
+    if re.search(r"\[\d|\[[^]]*[:+-]", row.repeat_smiles):
+        raise invalid
     params = Chem.SmilesParserParams()
     params.allowCXSMILES = False
     params.parseName = False
@@ -118,6 +122,9 @@ def _describe(row: _Query) -> _Descriptor:
         )
     ):
         raise invalid
+    # Keep descriptor sums bitwise consistent at domain limits across equivalent SMILES.
+    ranks = Chem.CanonicalRankAtoms(mol)
+    mol = Chem.RenumberAtoms(mol, sorted(range(len(atoms)), key=ranks.__getitem__))
     heavy = mol.GetNumHeavyAtoms()
     return _Descriptor(
         Chem.MolToSmiles(mol),
@@ -216,7 +223,8 @@ def _fit(z: np.ndarray, y: np.ndarray, seed: int, versions: dict) -> dict[str, _
     weights = np.linalg.solve(z.T @ z + np.eye(z.shape[1]), z.T @ (y - intercept))
     predictors: dict[str, _Predictor] = {
         "median": lambda a: np.full(len(a), center),
-        "ridge": lambda a: intercept + a @ weights,
+        # Use the same reduction for batches and single queries, even at zero radius.
+        "ridge": lambda a: intercept + np.sum(a * weights, axis=1),
     }
     try:
         import sklearn
@@ -294,10 +302,17 @@ def train(rows: list[dict], seed: int = 1) -> Model:
     radius = calibration["radius_K"]
 
     # No test scores until both selection and calibration are frozen.
-    errors = {name: fn(z[test]) - y[test] for name, fn in predictors.items()}
-    for name, residuals in errors.items():
-        baselines[name]["test"] = _metrics(residuals)
-    issued = errors[selected][supported[test]] if radius is not None else np.array([])
+    estimates = {name: fn(z[test]) for name, fn in predictors.items()}
+    for name, values in estimates.items():
+        baselines[name]["test"] = _metrics(values - y[test])
+    issued = supported[test] & (radius is not None)
+    center, observed = estimates[selected][issued], y[test][issued]
+    coverage = width = None
+    if len(center):
+        # Compare the actual inclusive endpoints: subtracting first can round differently.
+        lower, upper = center - radius, center + radius
+        coverage = float(np.mean((lower <= observed) & (observed <= upper)))
+        width = float(np.mean(upper - lower))
     report = {
         "seed": seed,
         "versions": versions,
@@ -318,11 +333,11 @@ def train(rows: list[dict], seed: int = 1) -> Model:
         "selected": selected,
         "baselines": baselines,
         "calibration": calibration,
-        "test": _metrics(issued)
+        "test": _metrics(center - observed)
         | {
-            "abstained": len(test) - len(issued),
-            "coverage90": float(np.mean(np.abs(issued) <= radius)) if len(issued) else None,
-            "mean_width_K": 2 * radius if len(issued) else None,
+            "abstained": len(test) - len(center),
+            "coverage90": coverage,
+            "mean_width_K": width,
         },
     }
     return Model(report, domain, lambda a: point((a - mean) / scale), radius)

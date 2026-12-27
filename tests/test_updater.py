@@ -168,9 +168,13 @@ def test_real_verifier_arguments(tmp_path, monkeypatch):
     (args,) = calls
     workflow = "arionkrstic/PolymerMCP/.github/workflows/release.yml"
     assert args[1:3] == ["attestation", "verify"]
+    # gh permits exactly one identity selector. Pin the full workflow URI and tag.
+    assert "--deny-self-hosted-runners" in args
+    assert not {"--signer-workflow", "--signer-repo", "--cert-identity-regex"}.intersection(args)
     for key, value in {
         "--repo": "arionkrstic/PolymerMCP",
-        "--signer-workflow": workflow,
+        "--cert-oidc-issuer": "https://token.actions.githubusercontent.com",
+        "--predicate-type": "https://slsa.dev/provenance/v1",
         "--source-ref": "refs/tags/v1.0.0",
         "--cert-identity": f"https://github.com/{workflow}@refs/tags/v1.0.0",
     }.items():
