@@ -1,5 +1,6 @@
 """Terminal copolymerization in an ordered, closed binary batch (mole basis)."""
 
+from decimal import Decimal, localcontext
 from numbers import Real
 
 import numpy as np
@@ -19,6 +20,8 @@ SOLVER_INFO = {
 }
 
 _Vector = NDArray[np.float64]
+_EPS = np.finfo(float).eps
+_TINY = np.finfo(float).tiny
 
 
 def _number(value: float, field: str) -> float:
@@ -57,11 +60,12 @@ def _check_pure(f, r1: float, r2: float, field: str) -> None:
         raise Problem("singular", "Pure feed cannot self-propagate", [field, "r1", "r2"])
 
 
-def _instant(f, r1: float, r2: float):
-    q = 1 - f
+def _instant(f, r1, r2, *, q=None, swap=None):
+    if q is None:
+        q = 1 - f
     a = f * (r1 * f + q)
     b = q * (r2 * q + f)
-    return a / (a + b)
+    return (a if swap is None else np.where(swap, b, a)) / (a + b)
 
 
 def instant(f1: float, r1: float, r2: float) -> float:
@@ -78,20 +82,39 @@ def _check_exhaustion(p: _Vector, q: _Vector, r: _Vector, s: _Vector, x: _Vector
     mask = s == 0
     if not mask.any():
         return
-    a = r[mask] - 1
-    ratio = p[mask] / q[mask]
+    p, q, r, x = p[mask], q[mask], r[mask], x[mask]
+    a = r - 1
+    ratio = p / q
     v_end = np.divide(np.log1p(a * ratio), a, out=ratio.copy(), where=a != 0)
-    end = p[mask] - q[mask] * np.expm1(-v_end)
-    if (x[mask] >= end).any():
+    end = p - q * np.expm1(-v_end)
+    # An ulp of roundoff in the log/exp round trip can admit the endpoint
+    # or reject its predecessor. Only resolve ambiguous comparisons at higher precision.
+    for i in np.flatnonzero(abs(x - end) <= 8 * _EPS * end):
+        with localcontext() as ctx:
+            u, v = Decimal(float(p[i])), Decimal(float(q[i]))
+            ctx.prec = 60 + max(0, -u.adjusted())
+            if u <= v:
+                v = 1 - u
+            else:
+                u = 1 - v
+            k = Decimal(float(r[i])) - 1
+            limit = (1 + k * u / v).ln() / k if k else u / v
+            end[i] = float(1 - v * (-limit).exp())
+    if (x >= end).any():
         raise Problem("exhausted", "Requested conversion reaches a nonpropagating feed", ["X"])
 
 
 def _integrate(
-    p: _Vector, q: _Vector, r: _Vector, s: _Vector, x: _Vector, swap: NDArray[np.bool_]
+    p: _Vector,
+    q: _Vector,
+    r: _Vector,
+    s: _Vector,
+    x: _Vector,
+    swap: NDArray[np.bool_],
+    h: _Vector,
 ) -> tuple[_Vector, _Vector]:
     """Invert the exact batch integral adaptively; see docs/kinetics.md for the clock w."""
     a, b = (r - 1) * p, (1 - s) * q
-    h = a + b
     _check_exhaustion(p, q, r, s, x)
     target = -np.log1p(-x)
     w = target / (p * (r * p + q) + q * (s * q + p))
@@ -99,31 +122,48 @@ def _integrate(
     positive = np.maximum(b, 0)
     negative = np.minimum(b, 0)
     c = a + negative
+    tolerance = RTOL * target
+    # Near X=p both residual M1 and consumed M2 can be tiny. Cancel the
+    # common log(q) analytically, or a small log-conversion error can leave
+    # the instantaneous composition on the wrong side of a sharp transition.
+    transition = (r * RTOL > BALANCE_TOL) & (abs(x - p) < 0.5 * np.minimum(p, q))
+    shifted = transition.any()
+    if shifted:
+        delta = np.where(swap & (q < 0.5), q - (1 - x), x - p)
+        offset = np.log1p(delta[transition] / (1 - x[transition]))
     for _ in range(MAX_ITER):
         # y = relative M1/M2 depletion, loss = 1-y. Compute both directly:
         # one may be tiny. Factor growing exponentials out of the solution.
-        u = np.divide(-np.expm1(-decay * w), decay, out=w.copy(), where=decay != 0)
+        # At tiny arguments u=w to working precision, even if decay*w underflows.
+        z = decay * w
+        u = np.divide(-np.expm1(-z), decay, out=w.copy(), where=z > _EPS)
         e = np.exp(-positive * w)
         den = e + h * u
         y = e / den
         loss = h * u / den
         # J = integral of y dw. Use den directly near cancellation in 1+c*u.
-        log_den = np.log1p(c * u, out=np.log(den), where=c * u >= -0.5)
+        cu = c * u
+        log_den = np.log1p(cu, out=np.log(den), where=cu >= -0.5)
         j = np.divide(log_den - negative * w, a, out=u.copy(), where=a != 0)
         v = p * j + s * q * w
         m = p * y
         total = q + m
-        log_total = np.log1p(-p * loss, out=np.log(total), where=p * loss < 0.5)
+        lost = p * loss
+        log_total = np.log1p(-lost, out=np.log(total), where=lost < 0.5)
         error = target - (v - log_total)
-        done = abs(error) <= RTOL * target
+        if shifted:
+            log_ratio = np.log1p(m[transition] / q[transition])
+            error[transition] = offset + log_ratio - v[transition]
+            tolerance[transition] = RTOL * (abs(offset) + v[transition])
+        done = abs(error) <= tolerance
         if done.all():
-            # Normalize actual consumptions, not a subtraction of nearly equal feeds.
+            # Normalize before multiplying by trace inventories: X*F may underflow
+            # even when F itself is representable.
             depleted = -np.expm1(-v)
-            used1 = p * (depleted + np.exp(-v) * loss)
-            used2 = q * depleted
-            feed = np.where(swap, q, m) / total
+            used1 = p * ((depleted + np.exp(-v) * loss) / x)
+            used2 = q * (depleted / x)
             cumulative = np.where(swap, used2, used1) / (used1 + used2)
-            return feed, cumulative
+            return m, cumulative
         # d[-log(1-X)]/dw is positive and decreases as y falls. The tangent
         # from below therefore gives a lower bound for the next clock value.
         slope = (m * (r * m + q) + q * (s * q + m)) / total
@@ -131,35 +171,69 @@ def _integrate(
     raise Problem("numerical_failure", "Batch inversion did not converge", ["f0", "X", "r1", "r2"])
 
 
-def _solve(f: _Vector, x: _Vector, r1: float, r2: float) -> tuple[_Vector, _Vector]:
+def _solve(
+    f: _Vector, x: _Vector, r1: float, r2: float, instantaneous: _Vector | None = None
+) -> tuple[_Vector, _Vector]:
     r, s = _number(r1, "r1"), _number(r2, "r2")
     _check_pure(f, r, s, "f0")
     # Orient each observation so M1 is preferentially consumed. Pure feeds
     # and azeotropes have zero drift, including equal ratios at equimolar feed.
-    bias = (r - 1) * f + (1 - s) * (1 - f)
+    if r < 1 and s < 1:
+        # Separate departure from equimolar feed and unequal self-propagation.
+        # Subtracting two nearly equal cross terms can erase the entire drift.
+        bias = (1 - max(r, s)) * (1 - 2 * f) + (r - s) * (1 - f if r >= s else f)
+    else:
+        bias = (r - 1) * f + (1 - s) * (1 - f)
     moving = (f > 0) & (f < 1) & (bias != 0)
     feed, cumulative = f.copy(), f.copy()
-    # If even complete selectivity cannot change either inventory by one
-    # relative machine epsilon, use the instantaneous limit (also for subnormals).
-    tiny = moving & (x <= np.finfo(float).eps * np.minimum(f, 1 - f))
-    if tiny.any():
+    # Use the initial limit when neither *relative* depletion exceeds epsilon.
+    # Testing X against inventory alone misses traces whose X*F underflows.
+    small = moving & (x <= _EPS)
+    if small.any():
+        u, v = f[small], 1 - f[small]
+        a, b = r * u + v, s * v + u
+        tiny = small.copy()
+        tiny[small] = x[small] <= _EPS * ((u * a + v * b) / np.maximum(a, b))
         cumulative[tiny] = _instant(f[tiny], r, s)
         moving &= ~tiny
+    if instantaneous is not None:
+        instantaneous[:] = cumulative
     if r == s == 0:
-        half = x / 2
-        if (half >= np.minimum(f, 1 - f)).any():
+        # Halving a subnormal X can round it to the remaining inventory.
+        if (x >= 2 * np.minimum(f, 1 - f)).any():
             raise Problem("exhausted", "Alternating pair exhausted", ["X"])
-        feed = (f - half) / (1 - x)
+        feed = (2 * f - x) / (2 * (1 - x))
         cumulative.fill(0.5)
+        if instantaneous is not None:
+            instantaneous.fill(0.5)
     elif moving.any():
         swap = bias[moving] < 0
         initial = f[moving]
-        p = np.where(swap, 1 - initial, initial)
-        q = np.where(swap, initial, 1 - initial)
+        other = 1 - initial
+        p = np.where(swap, other, initial)
+        q = np.where(swap, initial, other)
+        first, second = np.where(swap, s, r), np.where(swap, r, s)
+        target = x[moving]
+        # A subnormal X outside the initial limit implies a vanishing preferred
+        # inventory and q=1 to working precision. Change units together so that
+        # p*r and the relative consumptions survive, even for the smallest X.
+        subnormal = target < _TINY
+        rescale = subnormal.any()
+        if rescale:
+            scale = 2.0**512
+            p[subnormal] *= scale
+            target[subnormal] *= scale
+            first[subnormal] /= scale
+            second[subnormal] *= scale
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
-            feed[moving], cumulative[moving] = _integrate(
-                p, q, np.where(swap, s, r), np.where(swap, r, s), x[moving], swap
-            )
+            m, cumulative[moving] = _integrate(p, q, first, second, target, swap, abs(bias[moving]))
+        total = m + q
+        if instantaneous is not None:
+            # Never reconstruct a residual trace by subtracting a rounded feed from one.
+            instantaneous[moving] = _instant(m / total, first, second, q=q / total, swap=swap)
+        if rescale:
+            m[subnormal] /= scale
+        feed[moving] = np.where(swap, q, m) / total
     residual = (1 - x) * feed + x * cumulative - f
     if not (
         (feed >= 0)
@@ -184,9 +258,8 @@ def drift(f0: float, r1: float, r2: float, X: list[float]) -> list[dict[str, flo
     """Return feed, instantaneous and cumulative M1 fractions in input conversion order."""
     f = _number(f0, "f0")
     x = _vector(X, "X")
-    feed, cumulative = _solve(np.full_like(x, f), x, r1, r2)
-    _check_pure(feed, r1, r2, "X")
-    instantaneous = _instant(feed, float(r1), float(r2))
+    instantaneous = np.empty_like(x)
+    feed, cumulative = _solve(np.full_like(x, f), x, r1, r2, instantaneous)
     return [
         {"X": float(t), "f1": float(y), "F1": float(z), "F1_cumulative": float(c)}
         for t, y, z, c in zip(x, feed, instantaneous, cumulative, strict=True)

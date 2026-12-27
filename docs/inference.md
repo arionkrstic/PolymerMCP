@@ -61,9 +61,13 @@ finite successful objective. Trust-region reflective starts at `(1,1)`, `(0.25,3
 exhaustion/singularity and numerical failures discard a start, not observations.
 There is no guarantee of a global optimum.
 
-- `weak_identification`: fewer than three groups, feed span below 0.05, rank below
+- `weak_identification`: fewer than three independent mixed-feed groups, mixed-feed span below 0.05, rank below
   two, condition above 100, or smallest singular value below `0.001*sqrt(n)`.
-  Jacobian rows are scaled by `min(dF)/dF` for weighted fits (one otherwise), columns
+  Here n counts only mixed-feed observations. An unresolved boundary or a scaled
+  singular value below the smallest known mixed-feed standard uncertainty (when all
+  are supplied) also triggers this warning. Pure-feed controls have zero sensitivity:
+  they cannot establish replication, set the fit scale or mask mixed-feed mismatch.
+  Jacobian rows for mixtures are scaled by `min(dF)/dF` for weighted fits (one otherwise), columns
   by `max(1, rj)`. Singular values must exceed `max(1e-8, 1e-7*s_max)` for rank.
 - `model_mismatch`: RMS standardized error above two on rows with `dF`, or raw RMSE
   above 0.03 when some or all uncertainties are missing. This can reflect understated

@@ -9,6 +9,7 @@ import sys
 from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
+from os.path import samestat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -64,6 +65,31 @@ def _migrate(db: sqlite3.Connection, new: bool) -> None:
     # Check the required columns before committing, without loading any payloads.
     db.execute("SELECT id, raw FROM artifacts LIMIT 0")
     db.execute(_RUNS + " LIMIT 0")
+
+
+def _create_catalog(path: Path) -> None:
+    # Don't expose SQLite's empty file between connect() and the first schema commit.
+    with TemporaryDirectory(dir=path.parent) as staging:
+        catalog = Path(staging) / _CATALOG
+        with _connect(catalog, "rwc") as db:
+            db.execute("BEGIN IMMEDIATE")
+            _migrate(db, new=True)
+        # Never let SQLite recover another catalog's pages into the new project.
+        sidecars = ("-wal", "-shm", "-journal")
+        if any(path.with_name(path.name + suffix).exists() for suffix in sidecars):
+            if path.exists():
+                return  # Another creator already published a catalog and started writing.
+            raise Problem("invalid_project", "Found SQLite sidecars without a project catalog")
+        # Queue switches databases as soon as the catalog exists.
+        if (path.parent / "jobs.sqlite").exists():
+            raise Problem("invalid_project", "Choose a directory without a standalone queue")
+        try:
+            if sys.platform == "win32":
+                catalog.rename(path)
+            else:
+                path.hardlink_to(catalog)  # POSIX rename would overwrite another creator.
+        except FileExistsError:
+            pass  # Open and validate the winning catalog normally.
 
 
 def _identity(db: sqlite3.Connection) -> str:
@@ -152,29 +178,44 @@ class Project:
         path = self.root / _CATALOG
         if create:
             self.root.mkdir(parents=True, exist_ok=True)
-        new = not path.exists()
-        if new and not create:
-            raise FileNotFoundError(path)
+        if not path.exists():
+            if not create:
+                raise FileNotFoundError(path)
+            _create_catalog(path)
         if path.is_symlink():
             raise Problem("invalid_project", "Catalog must be a project-local file")
-        with _connect(path, "rwc" if new else "rw") as db:
+        self._catalog_stat = path.stat()
+        with _connect(path, "rw") as db:
             db.execute("BEGIN IMMEDIATE")
-            _migrate(db, new)
+            _migrate(db, new=False)
             self._id = _identity(db)
 
     @contextmanager
     def _transaction(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
-        with _connect(self.root / _CATALOG, "rw") as db:
+        path = self.root / _CATALOG
+        with _connect(path, "rw") as db:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            if _schema(db) != _SCHEMA or _identity(db) != self._id:
+            # A restored snapshot has the same project ID but can lack later requests.
+            if (
+                not samestat(self._catalog_stat, path.lstat())
+                or _schema(db) != _SCHEMA
+                or _identity(db) != self._id
+            ):
                 raise Problem("project_changed", "Project identity or schema changed; reopen it")
             yield db
 
     def is_empty(self) -> bool:
         with self._transaction() as db:
-            return not db.execute(
+            if db.execute(
                 "SELECT EXISTS(SELECT 1 FROM runs) OR EXISTS(SELECT 1 FROM artifacts)"
-            ).fetchone()[0]
+            ).fetchone()[0]:
+                return False
+            # Queue creates its table lazily, independently of runs and artifacts.
+            if db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name='jobs' AND type='table'"
+            ).fetchone():
+                return db.execute("SELECT 1 FROM jobs LIMIT 1").fetchone() is None
+            return True
 
     def stage(self, raw: bytes) -> str:
         if not isinstance(raw, bytes):
@@ -208,7 +249,9 @@ class Project:
             _identifier(request_id)
         if not all(isinstance(s, str) and s.strip() for s in (kind, evidence)):
             raise Problem("invalid_run", "Expected nonempty kind and evidence labels")
-        if isinstance(parents, (str, bytes, dict, set)) or not isinstance(parents, Iterable):
+        if not isinstance(parents, Iterable) or isinstance(
+            parents, (str, bytes, dict, set, frozenset)
+        ):
             raise Problem("invalid_run", "Expected ordered parent identifiers")
         parent_ids = list(parents)
         for parent in parent_ids:
@@ -322,6 +365,9 @@ def _publish(destination: Path) -> Iterator[Path]:
         yield temp
         # mkdir, unlike POSIX directory rename, cannot replace an existing empty directory.
         destination.mkdir()
+        # A standalone Queue can claim the directory as soon as it becomes visible.
+        if any(destination.iterdir()):
+            raise FileExistsError(destination)
         try:
             if (temp / _CHECKSUM).exists():
                 (temp / _CHECKSUM).rename(destination / _CHECKSUM)
@@ -337,6 +383,10 @@ def restore(source: Path, destination: Path) -> None:
     source = Path(source)
     with _publish(destination) as temp:
         path = temp / _CATALOG
+        # A backup opened for writing can have committed changes outside the checksum.
+        wal = source / f"{_CATALOG}-wal"
+        if wal.exists() and wal.stat().st_size:
+            raise Problem("corrupt", "Backup has a nonempty write-ahead log")
         shutil.copyfile(source / _CATALOG, path)
         with (source / _CHECKSUM).open("rb") as stream:
             if stream.read(65) != _checksum(path):

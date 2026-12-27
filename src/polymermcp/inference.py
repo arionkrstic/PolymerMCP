@@ -21,45 +21,79 @@ _STARTS = (
 )
 
 
+def _weights(f, scale):
+    # Pure feeds constrain propagation but their residuals are constant. Don't
+    # let a precise control set the gradient scale for the entire regression.
+    mixed = (f > 0) & (f < 1)
+    weight = np.zeros_like(scale)
+    if mixed.any():
+        weight[mixed] = scale[mixed].min() / scale[mixed]
+    return weight
+
+
 def _solve(data, check, warm=None):
     f, x, observed, scale = data
-    # Common normalization leaves the minimum unchanged and keeps solver
-    # tolerances independent of the units of the reported uncertainties.
-    weight = scale.min() / scale
+    weight = _weights(f, scale)
+    # Gradient contributions scale quadratically in the relative weights.
+    gtol = 1e-12 * weight.min(initial=1, where=weight > 0) ** 2
 
-    def residual(pair):
+    def residual(pair, weights):
         check()
-        return weight * (kinetics.cumulative_many(f, x, *pair) - observed)
+        return weights * (kinetics.cumulative_many(f, x, *pair) - observed)
 
-    starts = _STARTS if warm is None else ((warm, "dogbox"), *_STARTS)
-    best = None
-    for start, method in starts:
+    def trial(start, method, weights=weight, *, refining=None):
         try:
             with np.errstate(over="raise", invalid="raise", divide="raise"):
                 candidate = least_squares(
                     residual,
                     start,
+                    args=(weights,),
                     bounds=(0, np.inf),
                     method=method,
                     max_nfev=150,
                     ftol=1e-11,
                     xtol=1e-11,
-                    gtol=1e-12,
+                    gtol=max(1e-15, gtol),
                 )
         except Problem as exc:
-            if exc.detail["code"] not in {"exhausted", "singular", "numerical_failure"}:
+            code = exc.detail["code"]
+            if code not in {"exhausted", "singular", "numerical_failure"}:
                 raise
-            continue
+            if refining is not None and code in {"singular", "exhausted"}:
+                # A tiny positive TRF estimate may only approximate an
+                # unattainable infimum. Do not certify it as an interior fit.
+                refining.unresolved_boundary = True
+            return None
         except (ArithmeticError, RuntimeError, np.linalg.LinAlgError):
-            continue
+            return None
         if not candidate.success or not np.isfinite(candidate.cost):
-            continue
+            return None
         if not np.isfinite(candidate.x).all() or not np.isfinite(candidate.jac).all():
-            continue
-        if best is None or candidate.cost < best.cost:
+            return None
+        return candidate
+
+    if warm is not None:
+        candidate = trial(warm, "dogbox")
+        if candidate is not None:
+            return candidate
+    starts = list(_STARTS)
+    if gtol < 1e-15:
+        # If the requested tolerance is below the solver floor, recover a
+        # starting direction from all rows. Compare only weighted objectives.
+        initial = trial((1, 1), "trf", np.ones_like(weight))
+        if initial is not None:
+            starts.append((initial.x, "dogbox"))
+    best = None
+    for start, method in starts:
+        candidate = trial(start, method)
+        if candidate is not None and (best is None or candidate.cost < best.cost):
             best = candidate
-        if warm is not None and start is warm:
-            break
+    # All fixed axis starts can exhaust a feed even when the optimum on
+    # that axis is feasible. Refine a near-bound solution locally.
+    if best is not None and 0 < min(best.x) < 1e-3:
+        candidate = trial(best.x, "dogbox", refining=best)
+        if candidate is not None and candidate.cost < best.cost:
+            best = candidate
     return best
 
 
@@ -85,7 +119,9 @@ def _bootstrap(data, groups, solution, count, seed, check):
         selection = rng.integers(len(blocks), size=len(blocks))
         indices = np.concatenate([blocks[i] for i in selection])
         replicate = _solve(data[:, indices], check, solution.x)
-        if replicate is not None and _design(replicate)[0] == 2:
+        if replicate is None or replicate.get("unresolved_boundary"):
+            continue
+        if _design(replicate)[0] == 2:
             draws.append(replicate.x.tolist())
     return draws
 
@@ -112,7 +148,7 @@ def _sensitivity(data, solution, predicted, rank):
             continue
         slope = (right - left) / (hi - lo)
         try:
-            delta = np.linalg.lstsq(solution.jac, -slope * (scale.min() / scale), rcond=None)[0]
+            delta = np.linalg.lstsq(solution.jac, -slope * _weights(f, scale), rcond=None)[0]
         except np.linalg.LinAlgError:
             continue
         if np.isfinite(delta).all():
@@ -134,9 +170,21 @@ def _validate(rows, weighting, bootstrap, seed, cancelled):
         observations = [Observation.model_validate(row) for row in rows]
     except (ValidationError, OverflowError) as exc:
         raise Problem("invalid_input", "Invalid cumulative observation", ["rows"]) from exc
+    runs: dict[str, tuple[str, float]] = {}
+    for row in observations:
+        key = (row.group, row.f0)
+        if runs.setdefault(row.run_id, key) != key:
+            raise Problem("invalid_input", "Group or initial feed changed within a run", ["rows"])
     if weighting == "inverse_variance" and any(row.dF is None for row in observations):
         raise Problem("invalid_input", "Inverse variance requires dF on every observation", ["dF"])
     return observations
+
+
+def _mismatch(standardized, rmse):
+    known = standardized[~np.isnan(standardized)]
+    return np.linalg.norm(known) > 2 * np.sqrt(known.size) or (
+        known.size < standardized.size and rmse > 0.03
+    )
 
 
 def fit(
@@ -204,24 +252,32 @@ def fit(
         sensitivity=_sensitivity(data, solution, predicted, rank),
     )
     warnings = []
+    mixed = (f > 0) & (f < 1)
+    mixed_groups = {row.group for row in observations if 0 < row.f0 < 1}
+    # Even an exact fit can have less than one sigma of signal for an
+    # order-one scaled ratio change. For uniform weights the smallest dF
+    # gives a conservative test; missing dF disables this additional check.
     if (
         rank < 2
-        or len(groups) < 3
-        or np.ptp(f) < 0.05
+        or len(mixed_groups) < 3
+        or np.ptp(f[mixed]) < 0.05
         or condition > 100
-        or smallest < 1e-3 * np.sqrt(len(rows))
+        or smallest < 1e-3 * np.sqrt(mixed.sum())
+        or smallest < sigma[mixed].min()
+        or solution.get("unresolved_boundary")
     ):
         warnings.append("weak_identification")
-    known = standardized[~np.isnan(sigma)]
-    if (known.size and np.linalg.norm(known) > 2 * np.sqrt(known.size)) or (
-        known.size < len(rows) and rmse > 0.03
+    if _mismatch(standardized, rmse) or (
+        mixed.any()
+        and not mixed.all()
+        and _mismatch(standardized[mixed], np.sqrt(np.mean(errors[mixed] ** 2)))
     ):
         warnings.append("model_mismatch")
     status = "inconclusive" if warnings else "ok"
     if np.min(solution.x) <= 1e-8:
         warnings.append("boundary")
     draws = []
-    if bootstrap and rank == 2 and len(groups) >= 2:
+    if bootstrap and rank == 2 and len(mixed_groups) >= 2:
         draws = _bootstrap(data, groups, solution, bootstrap, seed, check)
     diagnostics["bootstrap_accepted"] = len(draws)
     if len(draws) < bootstrap:

@@ -69,11 +69,50 @@ def required(p: Project, run: str, kind: str) -> dict:
     return record
 
 
+def _verify_sources(p: Project, table: dict, verified: set[str]) -> None:
+    # Store reads verify one document, not its parents. Check each revision once per page.
+    evidence = table["evidence"]
+    while table["id"] not in verified:
+        parents = table["parents"]
+        if len(parents) not in (2, 3):
+            raise Problem("wrong_source", "Missing or ambiguous table ancestry")
+        source = required(p, parents[0], "source")
+        if source["parents"] != [parents[1]] or source["evidence"] != evidence:
+            raise Problem("wrong_source", "Table source or evidence differs from its manifest")
+        data = table["data"]
+        if data.get("format") == "iupac_v1" and data["standard"] is not source["data"].get(
+            "standard"
+        ):
+            raise Problem("wrong_source", "Standard uncertainty declaration differs from source")
+        p.read(parents[1])  # Verify the original bytes, not just the parsed rows.
+        verified.add(table["id"])
+        if len(parents) == 2:
+            return
+        table = required(p, parents[2], "table")
+        if table["evidence"] != evidence:
+            raise Problem("wrong_source", "Table evidence differs from its previous revision")
+
+
+def _check_request(p: Project, payload: dict) -> None:
+    request = required(p, payload["request"], "fit_request")
+    expected = {**request["data"], "request": request["id"]}
+    if request["parents"] != [payload.get("table_id")] or encode(payload) != encode(expected):
+        raise Problem("request_conflict", "Job inputs differ from the recorded fit request")
+
+
 def calculate(p: Project, payload: dict, cancelled=None) -> dict:
     from .inference import fit
 
     check_pin(payload)
-    obs = required(p, payload["table_id"], "table")["data"]
+    table = required(p, payload["table_id"], "table")
+    obs = table["data"]
+    if (
+        payload["evidence"] != table["evidence"]
+        or payload["pair"] != obs["pair"]
+        or payload["conditions"] != obs["conditions"]
+    ):
+        raise Problem("wrong_source", "Fit request differs from the recorded table")
+    _verify_sources(p, table, set())
     rows = obs["rows"] if obs["standard"] else [{**r, "dF": None} for r in obs["rows"]]
     return fit(
         rows,
@@ -93,6 +132,7 @@ def work(root: Path) -> int:
     def handle(kind, payload, control):
         if kind != "fit":
             raise Problem("unsupported", "Only fitting jobs are enabled")
+        _check_request(p, payload)
         control.report(0.05, {"step": "validated"})
         result = calculate(p, payload, control)
         if control():
@@ -116,7 +156,13 @@ def start(root: Path):
     marker = _register_job() if env.get(ROOT_VAR) else None
     if marker:
         env["POLYMERMCP_HANDOFF"] = marker.name
-    args = [sys.executable, "-I", "-B", "-m", "polymermcp", "worker", "--project", str(root)]
+    # Keep isolation, but use the submitting package even when -I ignores PYTHONPATH.
+    entry = (
+        "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+        "from polymermcp.cli import main; raise SystemExit(main())"
+    )
+    package_root = str(Path(__file__).resolve().parents[1])
+    args = [sys.executable, "-I", "-B", "-c", entry, package_root, "worker", "--project", str(root)]
     try:
         subprocess.Popen(
             args,
@@ -141,6 +187,7 @@ def lookup(p: Project, a: dict) -> dict:
         raise Problem("validation", "Invalid page")
     page = p.list("table", limit, offset)
     matches = []
+    verified: set[str] = set()
     for record in page:
         table = record["data"]
         if record["evidence"] != a["evidence"]:
@@ -150,8 +197,9 @@ def lookup(p: Project, a: dict) -> dict:
         for row in table["rows"]:
             if a.get("material_id") and row.get("sample_id") != a["material_id"]:
                 continue
-            if a.get("endpoint") and a["endpoint"] not in row:
+            if a.get("endpoint") and row.get(a["endpoint"]) in (None, ""):
                 continue
+            _verify_sources(p, record, verified)
             matches.append(record["id"])
             break
     return {"records": matches, "next_offset": offset + limit if len(page) == limit else None}
@@ -213,7 +261,9 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
             p.read(a["artifact_id"]), a["format"], standard=source["data"]["standard"]
         )
         parents = [source["id"], a["artifact_id"]]
-        if a.get("previous"):
+        if op == "append" and not a.get("previous"):
+            raise Problem("revision_mismatch", "Append requires a previous table")
+        if a.get("previous") is not None:
             previous = required(p, a["previous"], "table")
             old = previous["data"]
             if (
@@ -276,18 +326,26 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
                 start(p.root)
             else:
                 work(p.root)
-        return result({"job_id": jid, "state": q.get(jid)["state"]}, rid)
+        job = q.get(jid)
+        warnings = job["result"]["warnings"] if job["state"] == "succeeded" else []
+        return result({"job_id": jid, "state": job["state"]}, rid, warnings)
     if op not in ("job", "cancel", "result", "information", "export", "replay", "predict"):
         raise Problem("unsupported", "Unsupported operation")
     jid = a["job_id"]
     job = q.get(jid)
     params = job["payload"]
+    if job["kind"] != "fit" or "request" not in params:
+        raise Problem("wrong_kind", "Expected a fit job with a recorded request")
     rid = params["request"]
     if op == "cancel":
         cancel = p.put("cancel", {"job_id": jid}, parents=[rid], request_id=key)
         q.cancel(jid)
         return result({"job_id": jid, "state": q.get(jid)["state"]}, cancel)
     error = job["error"]
+    warnings = []
+    if job["state"] == "succeeded":
+        _check_request(p, params)
+        warnings = job["result"]["warnings"]
     if op == "job":
         messages = (
             [error["message"]]
@@ -295,14 +353,15 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
             else [f"Attempt {job['attempt']}, progress {job['progress']:.0%}"]
         )
         return result(
-            {"job_id": jid, "state": job["state"], "artifacts": [], "messages": messages}, rid
+            {"job_id": jid, "state": job["state"], "artifacts": [], "messages": messages},
+            rid,
+            warnings,
         )
     if job["state"] != "succeeded":
         if error:
             raise Problem(**error)
         raise Problem(job["state"], "No completed fit yet. Inspect the job.")
     fit = job["result"]
-    warnings = fit["warnings"]
     rid = p.put(
         "analysis",
         {"job_id": jid, "fit": fit, "inputs": params},

@@ -5,6 +5,7 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from math import fsum, sqrt
+from os.path import samestat
 from pathlib import Path
 from threading import Event, Thread
 from time import time as _now
@@ -91,7 +92,8 @@ class Queue:
         self._path = catalog if catalog.exists() else root.resolve() / "jobs.sqlite"
         if self._path.is_symlink():
             raise Problem("invalid_root", "The jobs database cannot be a symbolic link")
-        with self._db(write=True) as db:
+        with self._db(write=True, initialize=True) as db:
+            self._file_stat = self._path.lstat()
             db.execute(_SCHEMA)
             db.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS one_runner ON jobs(state) WHERE state='running'"
@@ -99,13 +101,39 @@ class Queue:
             db.execute("CREATE INDEX IF NOT EXISTS by_state ON jobs(state)")
 
     @contextmanager
-    def _db(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
-        with closing(sqlite3.connect(self._path, isolation_level=None)) as db, db:
+    def _db(self, *, write: bool = False, initialize: bool = False) -> Iterator[sqlite3.Connection]:
+        with self._worker_db(write=write, initialize=initialize) as db:
+            if db is None:
+                raise Problem("project_changed", "Jobs database changed; reopen the queue")
+            yield db
+
+    @contextmanager
+    def _worker_db(
+        self, *, write: bool = False, initialize: bool = False
+    ) -> Iterator[sqlite3.Connection | None]:
+        """Yield None on lost ownership so workers stop as for an expired lease."""
+        # A restored snapshot can reuse both job ID and attempt. Fence the actual
+        # database file too, and never recreate a missing file on worker access.
+        mode = "rwc" if initialize and self._path.name == "jobs.sqlite" else "rw"
+        try:
+            connection = sqlite3.connect(
+                f"{self._path.as_uri()}?mode={mode}", uri=True, isolation_level=None
+            )
+        except sqlite3.OperationalError:
+            if initialize or self._path.exists():
+                raise
+            yield None
+            return
+        with closing(connection) as db, db:
             db.row_factory = sqlite3.Row
             if write:
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("BEGIN IMMEDIATE")
-            yield db
+            try:
+                same = initialize or samestat(self._file_stat, self._path.lstat())
+            except FileNotFoundError:
+                same = False
+            yield db if same else None
 
     def submit(self, kind: str, payload: dict, request_id: str) -> str:
         kind, request_id = _identifier(kind), _identifier(request_id)
@@ -195,7 +223,9 @@ class Queue:
         )
 
     def _claim(self) -> sqlite3.Row | None:
-        with self._db(write=True) as db:
+        with self._worker_db(write=True) as db:
+            if db is None:
+                return None
             now = _now()
             active = db.execute(
                 "SELECT job_id,attempt,cancel_requested,lease_until FROM jobs WHERE state='running'"
@@ -233,7 +263,9 @@ class Queue:
         finally:
             stop.set()
             heartbeat.join()
-        with self._db(write=True) as db:
+        with self._worker_db(write=True) as db:
+            if db is None:
+                return True
             now = _now()
             current = db.execute(
                 f"SELECT job_id,attempt,cancel_requested FROM jobs WHERE {_LIVE}",
@@ -253,7 +285,9 @@ class JobControl:
         self.checkpoint = json.loads(job["checkpoint"]) if job["checkpoint"] else None
 
     def __call__(self) -> bool:
-        with self._queue._db() as db:
+        with self._queue._worker_db() as db:
+            if db is None:
+                return True
             row = db.execute(
                 f"SELECT cancel_requested FROM jobs WHERE {_LIVE}", (*self._fence, _now())
             ).fetchone()
@@ -264,7 +298,9 @@ class JobControl:
         if type(progress) not in (int, float) or not 0 <= progress <= 1:
             raise Problem("invalid_progress", "Progress must be a fraction from zero to one")
         data = None if checkpoint is None else _object(checkpoint)
-        with self._queue._db(write=True) as db:
+        with self._queue._worker_db(write=True) as db:
+            if db is None:
+                return False
             updated = db.execute(
                 "UPDATE jobs SET progress=?,checkpoint=coalesce(?,checkpoint) "
                 f"WHERE {_LIVE} AND cancel_requested=0",
@@ -275,7 +311,9 @@ class JobControl:
     def _heartbeat(self, stop: Event) -> None:
         while not stop.wait(_HEARTBEAT_SECONDS):
             try:
-                with self._queue._db(write=True) as db:
+                with self._queue._worker_db(write=True) as db:
+                    if db is None:
+                        return
                     now = _now()
                     updated = db.execute(
                         f"UPDATE jobs SET lease_until=? WHERE {_LIVE}",

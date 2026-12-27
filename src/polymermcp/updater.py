@@ -9,7 +9,7 @@ import subprocess
 import sys
 import sysconfig
 import zlib
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import wraps
 from http.client import HTTPException
 from pathlib import Path
@@ -20,9 +20,10 @@ from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
 from filelock import FileLock, Timeout
+from packaging.metadata import parse_email
 from packaging.specifiers import SpecifierSet
 from packaging.tags import compatible_tags, cpython_tags
-from packaging.utils import parse_wheel_filename
+from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
 from .domain import Problem
@@ -76,13 +77,14 @@ def _boundary(fn):
     return call
 
 
-def _read_json(path):
-    def unique(pairs):
-        data = dict(pairs)
-        _require(len(data) == len(pairs), "Ambiguous JSON object")
-        return data
+def _unique_object(pairs):
+    data = dict(pairs)
+    _require(len(data) == len(pairs), "Ambiguous JSON object")
+    return data
 
-    return json.loads(path.read_bytes(), object_pairs_hook=unique)
+
+def _read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
 
 
 def _request(version, channel):
@@ -207,6 +209,13 @@ def _digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _supports_python(spec):
+    if not isinstance(spec, str):
+        return False
+    constraints = SpecifierSet(spec)
+    return bool(constraints) and sys.version.split()[0] in constraints
+
+
 def _fetch(work, target):
     tag = "v" + target
     base = f"https://github.com/{REPO}/releases/download/{tag}/"
@@ -227,9 +236,7 @@ def _fetch(work, target):
         data["platform"] == PLATFORM
         and sys.implementation.name == "cpython"
         and sys.version_info[:2] == (3, 12)
-        and isinstance(data["python"], str)
-        and data["python"]
-        and sys.version.split()[0] in SpecifierSet(data["python"]),
+        and _supports_python(data["python"]),
         "Unsupported platform or Python",
         "incompatible",
     )
@@ -247,6 +254,29 @@ def _fetch(work, target):
     )
     _verify(bundle, tag)
     return _wheels(bundle, target)
+
+
+def _wheel_metadata(path, name, version):
+    # A compatible filename tag does not imply a compatible Requires-Python.
+    with ZipFile(path) as wheel:
+        entries = [
+            e for e in wheel.infolist() if re.fullmatch(r"[^/]+\.dist-info/METADATA", e.filename)
+        ]
+        _require(
+            len(entries) == 1 and entries[0].file_size <= 16 * 1024**2, "Invalid wheel metadata"
+        )
+        fields, invalid = parse_email(wheel.read(entries[0]))
+    _require(
+        canonicalize_name(fields.get("name", "")) == name
+        and Version(fields.get("version", "")) == version,
+        "Wheel metadata does not match filename",
+    )
+    _require(
+        "requires-python" not in invalid
+        and ("requires_python" not in fields or _supports_python(fields["requires_python"])),
+        "Unsupported wheel Python requirement",
+        "incompatible",
+    )
 
 
 def _wheels(bundle, target):
@@ -280,6 +310,7 @@ def _wheels(bundle, target):
             dest = bundle.parent / filename
             with archive.open(entry) as src, dest.open("xb") as out:
                 shutil.copyfileobj(src, out)
+            _wheel_metadata(dest, name, version)
             packages[name] = dest
     _require("polymermcp" in packages, "Missing application wheel")
     return list(packages.values())
@@ -363,7 +394,7 @@ def _smoke(env, version, work):
     result = _run(_cli(env, "--version"), work).decode().strip()
     _require(result and Version(result.split()[-1]) == Version(version), "Wrong installed version")
     for args in (("doctor", "--mcp", "--json"), ("demo", "--offline", "--json")):
-        result = json.loads(_run(_cli(env, *args), work))
+        result = json.loads(_run(_cli(env, *args), work), object_pairs_hook=_unique_object)
         _require(
             isinstance(result, dict)
             and result
@@ -418,6 +449,12 @@ def _state(root):
             and SHA256.fullmatch(ref["digest"]),
             "Invalid managed reference",
         )
+    if state["previous"] is not None:
+        _require(
+            state["previous"]["id"] != state["current"]["id"]
+            and state["previous"]["version"] != state["current"]["version"],
+            "Duplicate managed reference",
+        )
     return state
 
 
@@ -431,8 +468,7 @@ def _validated(root, ref):
     return env
 
 
-@contextmanager
-def _locked(root, *, switching=False):
+def _check_root(root):
     _require(
         root.is_absolute()
         and not root.is_symlink()
@@ -445,9 +481,18 @@ def _locked(root, *, switching=False):
     for name in ("versions", "busy", "state.json", "launcher.py", "update.lock"):
         path = root / name
         _require(not path.is_symlink() and not path.is_junction(), "Unexpected managed link")
+
+
+def _managed_state(root):
+    _require((root / "launcher.py").read_bytes() == LAUNCHER, "Invalid managed launcher")
+    return _state(root)
+
+
+@contextmanager
+def _locked(root, *, switching=False):
+    _check_root(root)
     with FileLock(root / "update.lock", timeout=0):
-        _require((root / "launcher.py").read_bytes() == LAUNCHER, "Invalid managed launcher")
-        state = _state(root)
+        state = _managed_state(root)
         if switching:
             # A dedicated updater CLI may switch itself, never a server or another command.
             current = _environment(root, state["current"])
@@ -471,18 +516,49 @@ def _register_job():
     return marker
 
 
+@_boundary
+def _claim_job(handoff):
+    # The parent already registered under update.lock. Keep that marker in place
+    # throughout the job, even if a read-only check currently holds the lock.
+    root = _root()
+    _check_root(root)
+    _managed_state(root)
+    _require(re.fullmatch("job-[a-f0-9]{32}", handoff), "Invalid worker handoff")
+    marker = root / "busy" / handoff
+    claim = marker.with_suffix(".claimed")
+    claim.touch(exist_ok=False)
+    try:
+        _require(marker.is_file() and not marker.is_symlink(), "Missing worker handoff")
+    except Exception:
+        claim.unlink()
+        raise
+    return marker, claim
+
+
 @contextmanager
 def active_job():
     """Hold a switch inhibitor for the full lifetime of a managed background job."""
-    marker = _register_job()
+    handoff = os.environ.pop("POLYMERMCP_HANDOFF", "")
+    markers = _claim_job(handoff) if handoff else (_register_job(),)
     try:
-        handoff = os.environ.pop("POLYMERMCP_HANDOFF", "")
-        if handoff:
-            _require(re.fullmatch("job-[a-f0-9]{32}", handoff), "Invalid worker handoff")
-            marker.with_name(handoff).unlink()
         yield
     finally:
-        marker.unlink()
+        for marker in markers:
+            marker.unlink()
+
+
+def _switch_command(args):
+    # cli.main consumes these common options before parsing the subcommand.
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--project":
+            i += 2
+        elif arg == "--json" or arg.startswith("--project="):
+            i += 1
+        else:
+            return arg in ("update", "rollback")
+    return False
 
 
 @_boundary
@@ -493,7 +569,8 @@ def _launch(root, args):
         child_env = os.environ.copy()
         child_env[ROOT_VAR] = str(root)
         child_env.pop("POLYMERMCP_SWITCH_OWNER", None)
-        if args and args[0] in ("update", "rollback"):
+        child_env.pop("POLYMERMCP_HANDOFF", None)
+        if _switch_command(args):
             child_env["POLYMERMCP_SWITCH_OWNER"] = marker.name
         marker.touch(exist_ok=False)
         try:
@@ -510,8 +587,9 @@ def _launch(root, args):
 
 def _commit(root, state):
     path = root / (uuid4().hex + ".tmp")
+    out = path.open("x", encoding="utf-8")
     try:
-        with path.open("x", encoding="utf-8") as out:
+        with out:
             json.dump(state, out)
             out.flush()
             os.fsync(out.fileno())
@@ -568,12 +646,17 @@ def _upgrade(root, previous, check, dry_run, version, channel):
             env.mkdir()
             candidate = env
             _install(env, wheels, work)
-            _smoke(env, target, work)
             ref["digest"] = _tree(env)
+            _smoke(env, target, work)
+        _validated(root, ref)
         _commit(root, {"schema": 1, "repo": REPO, "current": ref, "previous": previous})
     except Exception:
         if candidate is not None:
-            shutil.rmtree(candidate, ignore_errors=True)
+            # A late error can follow a successful replacement. Only discard a
+            # candidate if we can still establish that it was not published.
+            with suppress(OSError, ValueError, TypeError):
+                if not (root / "state.json").exists() or _state(root)["current"] == previous:
+                    shutil.rmtree(candidate, ignore_errors=True)
         raise
     return _result(root, "updated" if previous else "installed", target, target)
 
@@ -590,10 +673,21 @@ def bootstrap(*, root: str | Path, version=None, channel="stable", offline=None)
         with FileLock(root / "update.lock", timeout=0):
             (root / "busy").mkdir()
             (root / "versions").mkdir()
-            (root / "launcher.py").write_bytes(LAUNCHER)
+            with (root / "launcher.py").open("xb") as launcher:
+                launcher.write(LAUNCHER)
             return _upgrade(root, None, False, False, version, channel)
     except Exception:
-        shutil.rmtree(root, ignore_errors=True)
+        # Never recursively delete a root: publication may have completed or
+        # another writer may have added files since mkdir.
+        with suppress(OSError):
+            if not (root / "state.json").exists():
+                (root / "versions").rmdir()
+                (root / "busy").rmdir()
+                launcher_path = root / "launcher.py"
+                if launcher_path.read_bytes() == LAUNCHER:
+                    launcher_path.unlink()
+                (root / "update.lock").unlink(missing_ok=True)
+                root.rmdir()
         raise
 
 
@@ -622,6 +716,7 @@ def rollback() -> dict:
         env = _validated(root, previous)
         with TemporaryDirectory(dir=root) as tmp:
             _smoke(env, previous["version"], Path(tmp))
+        _validated(root, previous)
         state["current"], state["previous"] = previous, state["current"]
         _commit(root, state)
         return _result(root, "rolled_back", previous["version"], previous["version"])
