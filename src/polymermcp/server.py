@@ -1,0 +1,273 @@
+"""Project-scoped MCP tools and artifact reads over stdio only."""
+
+import json
+import re
+from pathlib import Path
+
+import anyio
+from jsonschema import Draft202012Validator
+from mcp import types
+from mcp.server.lowlevel import Server
+from mcp.server.lowlevel.helper_types import ReadResourceContents
+from mcp.server.stdio import stdio_server
+from mcp.shared.exceptions import McpError
+from pydantic import AnyUrl, TypeAdapter
+
+from . import __version__
+from .domain import Identifier, Problem
+from .ingestion import MAX_BYTES
+
+_ARTIFACT_PREFIX = "polymer://artifacts/"
+_ID = TypeAdapter(Identifier).json_schema()
+_ID_PATTERN = re.compile(_ID["pattern"])
+
+
+def _object(**fields: dict) -> dict:
+    return {
+        "type": "object",
+        "properties": fields,
+        "required": list(fields),
+        "additionalProperties": False,
+    }
+
+
+def _array(item: dict, maximum: int, minimum: int = 1) -> dict:
+    return {"type": "array", "items": item, "minItems": minimum, "maxItems": maximum}
+
+
+def _choice(*values: str) -> dict:
+    return {"type": "string", "enum": list(values)}
+
+
+def _integer(maximum: int) -> dict:
+    return {"type": "integer", "minimum": 1, "maximum": maximum}
+
+
+def schemas() -> list[dict]:
+    """Build the starter-format registry without reading a checkout or importing the service."""
+    identifier = _ID.copy()
+    text = {"type": "string", "minLength": 1, "maxLength": 1024}
+    fraction = {"type": "number", "minimum": 0, "maximum": 1}
+    conversion = {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1}
+    ratio = {"type": "number", "minimum": 0}
+    pair = _object(m1_id=identifier, m2_id=identifier)
+    job = _object(job_id=identifier)
+    state = _choice("queued", "running", "succeeded", "failed", "cancelled")
+    status = _object(job_id=identifier, state=state)
+    artifacts = _array(identifier, 200, 0)
+
+    def tool(name: str, description: str, inputs: dict, result: dict | None = None) -> dict:
+        return {
+            "name": "poly_" + name,
+            "description": description,
+            "inputSchema": inputs,
+            "outputSchema": _object(
+                run_id=identifier, warnings=_array(text, 50, 0), result=result or {"type": "object"}
+            ),
+        }
+
+    return [
+        tool(
+            "register",
+            "Register ordered linear repeat units. Fractions describe incorporated units.",
+            _object(
+                request_id=identifier,
+                architecture=_choice("linear_homo", "linear_statistical"),
+                units=_array(_object(psmiles=text, mole_fraction=fraction), 2),
+                stereo=_choice("specified", "unknown", "atactic"),
+            ),
+            _object(material_id=identifier, normalized_units=_array(text, 2)),
+        ),
+        tool(
+            "ingest",
+            "Validate a staged CSV and register a new immutable table revision.",
+            _object(
+                request_id=identifier,
+                artifact_id=identifier,
+                format=_choice("iupac_v1", "sec_v1", "dsc_v1", "campaign_v1"),
+                manifest_id=identifier,
+            ),
+            _object(table_id=identifier, accepted=_integer(1_000_000)),
+        ),
+        tool(
+            "instant",
+            "Compute terminal model instantaneous M1 mole fraction.",
+            _object(f1=fraction, r1=ratio, r2=ratio),
+            _object(F1=fraction),
+        ),
+        tool(
+            "drift",
+            "Integrate a closed binary batch versus total molar conversion.",
+            _object(pair=pair, f10=fraction, r1=ratio, r2=ratio, X=_array(conversion, 200)),
+            _object(
+                points=_array(
+                    _object(X=fraction, f1=fraction, F1=fraction, F1_cumulative=fraction), 200
+                )
+            ),
+        ),
+        tool(
+            "fit",
+            "Fit cumulative composition with grouped uncertainty analysis.",
+            _object(
+                request_id=identifier,
+                pair=pair,
+                table_id=identifier,
+                weighting=_choice("uniform", "inverse_variance"),
+                bootstrap=_integer(5000),
+                seed=_integer(2147483647),
+            ),
+            status,
+        ),
+        tool(
+            "job",
+            "Inspect durable job state and available artifacts.",
+            job,
+            _object(
+                job_id=identifier, state=state, artifacts=artifacts, messages=_array(text, 200, 0)
+            ),
+        ),
+        tool(
+            "cancel",
+            "Request cooperative cancellation. Poll for terminal state.",
+            _object(request_id=identifier, job_id=identifier),
+            status,
+        ),
+        tool(
+            "provenance",
+            "Resolve the manifest and upstream evidence for one run.",
+            _object(run_id=identifier),
+            _object(manifest_id=identifier, parents=artifacts, artifacts=artifacts),
+        ),
+        tool("capabilities", "Inspect capabilities of the current environment.", _object()),
+        tool(
+            "stage",
+            "Stage inline CSV (up to 4 MiB UTF-8) with evidence and standard-uncertainty metadata.",
+            _object(
+                request_id=identifier,
+                csv={"type": "string", "minLength": 1, "maxLength": MAX_BYTES},
+                evidence=_choice("measured", "synthetic", "simulated"),
+                standard={"type": "boolean"},
+            ),
+            _object(artifact_id=identifier, manifest_id=identifier)
+            | {"additionalProperties": True},
+        ),
+        tool("result", "Read a job result.", job),
+        tool(
+            "information",
+            "Evaluate information at candidate feed, conversion and uncertainty points.",
+            _object(
+                job_id=identifier,
+                grid=_array(
+                    _object(
+                        f0=fraction, X=conversion, dF={"type": "number", "exclusiveMinimum": 0}
+                    ),
+                    200,
+                ),
+            ),
+        ),
+        tool(
+            "export",
+            "Export a job to the project.",
+            _object(request_id=identifier, job_id=identifier),
+        ),
+        tool("replay", "Replay a job from its recorded inputs.", job),
+        tool("artifact", "Read a bounded project artifact by ID.", _object(artifact_id=identifier)),
+    ]
+
+
+def _bounded(text: str) -> str:
+    if len(text.encode("utf-8")) > MAX_BYTES:
+        raise Problem("too_large", "Content exceeds 4 MiB")
+    return text
+
+
+def _error(problem: Problem) -> types.CallToolResult:
+    text = json.dumps({"error": problem.detail}, allow_nan=False)
+    return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=text)])
+
+
+def _server(project: Path) -> Server:
+    app = Server("polymermcp", version=__version__)
+    registry = {spec["name"]: types.Tool(**spec) for spec in schemas()}
+
+    @app.list_tools()
+    async def list_tools() -> list[types.Tool]:
+        return list(registry.values())
+
+    # Validate here rather than echoing SDK validation messages containing raw CSV or results.
+    @app.call_tool(validate_input=False)
+    async def call_tool(name: str, arguments: dict) -> types.CallToolResult:
+        try:
+            tool = registry.get(name)
+            if tool is None:
+                raise Problem("unknown_tool", "Tool is not available")
+            if not Draft202012Validator(tool.inputSchema).is_valid(arguments):
+                raise Problem("validation", "Arguments do not match the tool schema")
+            # JSON Schema's `$` also matches before a trailing newline in Python.
+            if "artifact_id" in arguments and not _ID_PATTERN.fullmatch(arguments["artifact_id"]):
+                raise Problem("validation", "Invalid artifact ID", ["artifact_id"])
+            if name == "poly_stage":
+                _bounded(arguments["csv"])
+            from .service import call
+
+            envelope = await anyio.to_thread.run_sync(call, project, name, arguments)
+            if not Draft202012Validator(tool.outputSchema).is_valid(envelope):
+                raise Problem("internal", "Service response does not match the tool schema")
+            text = json.dumps(envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            if name == "poly_artifact":
+                _bounded(text)
+            return types.CallToolResult(
+                structuredContent=envelope, content=[types.TextContent(type="text", text=text)]
+            )
+        except Problem as exc:
+            return _error(exc)
+        except Exception:  # noqa: BLE001 - never expose service exceptions over MCP
+            return _error(Problem("internal", "Tool failed"))
+
+    @app.list_resources()
+    async def list_resources() -> list[types.Resource]:
+        return []
+
+    @app.list_resource_templates()
+    async def list_templates() -> list[types.ResourceTemplate]:
+        return [
+            types.ResourceTemplate(
+                name="artifact",
+                uriTemplate=_ARTIFACT_PREFIX + "{artifact_id}",
+                mimeType="text/plain",
+            )
+        ]
+
+    @app.read_resource()
+    async def read_resource(uri: AnyUrl) -> list[ReadResourceContents]:
+        url = str(uri)
+        artifact_id = url.removeprefix(_ARTIFACT_PREFIX)
+        if not url.startswith(_ARTIFACT_PREFIX) or not _ID_PATTERN.fullmatch(artifact_id):
+            raise McpError(
+                types.ErrorData(code=types.INVALID_PARAMS, message="Invalid artifact URI")
+            )
+        try:
+            from .service import resource
+
+            text = await anyio.to_thread.run_sync(resource, project, artifact_id)
+            return [ReadResourceContents(content=_bounded(text), mime_type="text/plain")]
+        except Problem as exc:
+            code = -32002 if exc.detail["code"] == "not_found" else types.INVALID_PARAMS
+            raise McpError(types.ErrorData(code=code, message=str(exc), data=exc.detail)) from None
+        except Exception:  # noqa: BLE001 - suppress potentially sensitive details
+            raise McpError(
+                types.ErrorData(code=types.INTERNAL_ERROR, message="Artifact read failed")
+            ) from None
+
+    return app
+
+
+async def _run(project: Path) -> None:
+    app = _server(project)
+    async with stdio_server() as (reader, writer):
+        await app.run(reader, writer, app.create_initialization_options())
+
+
+def serve(project: Path) -> None:
+    """Serve the operator-selected project until the stdio client disconnects."""
+    anyio.run(_run, project)

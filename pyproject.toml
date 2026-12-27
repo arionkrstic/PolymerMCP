@@ -28,3 +28,9 @@ line-length = 100
 [tool.mypy]
 ignore_missing_imports = true
 check_untyped_defs = true
+
+# Upstream generated type stubs contain signatures invalid on Python 3.12.
+[[tool.mypy.overrides]]
+module = ["rdkit", "rdkit.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true
