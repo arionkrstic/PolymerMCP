@@ -36,6 +36,14 @@ jobs:
       - if: runner.os == 'Windows'
         run: uv run --locked python -m polymermcp.windows --workdir "${{ runner.temp }}"
       - run: uv run --locked python benchmarks/native.py
+      - run: uv run --locked python benchmarks/analytic.py
+      - run: uv run --locked python examples/ask_tell.py
+      - if: runner.os == 'Linux'
+        name: Check LAMMPS on a fixed Lennard-Jones fluid (optional engine suite)
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/engine"
+          uv pip install --python "$RUNNER_TEMP/engine/bin/python" --only-binary :all: --no-deps --require-hashes -r benchmarks/lammps-linux.txt
+          "$RUNNER_TEMP/engine/bin/python" -I benchmarks/lammps_smoke.py
       - run: uv run --locked python benchmarks/wheelhouse.py "${{ runner.temp }}/pm-wheels"
       - run: uv run --locked python -m polymermcp.release --wheels "${{ runner.temp }}/pm-wheels" --out "${{ runner.temp }}/candidate" --offline
       - if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'

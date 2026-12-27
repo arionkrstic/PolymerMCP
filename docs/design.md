@@ -122,3 +122,7 @@ and 20 equal-cost evaluations per seed. The script prints mean and median final
 simple regret (table maximum minus best observed value) and exact optimum hits.
 `run()` returns per-seed IDs and regret trajectories. This checks replay behavior
 on one constructed surface, not performance on physical systems or BayBE.
+
+## Persisting decisions
+
+`polymermcp.journal.CampaignJournal` records proposals, pending decisions and human responses in SQLite. Use `snapshot()` before a change and supply the expected revision and a unique request ID. Review `events()` for the history. For a separate ratio-estimation example, `uv run --locked python examples/ask_tell.py` refits after an independently calculated synthetic observation and replays both fits.

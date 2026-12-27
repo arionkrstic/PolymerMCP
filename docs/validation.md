@@ -5,21 +5,25 @@ These are software checks, analytical references and synthetic benchmarks only. 
 ### Composition and inference
 
 - The [demo](../src/polymermcp/demo.py) fits five initial feeds with three conversion levels each. Its noiseless reference uses an analytic balance rather than the numerical solver. The fit recovered (2, 0.5) to within 0.1% in both components. At held-out initial feed 0.2 and conversion 0.2 the fit predicted cumulative 0.313708499, instantaneous 0.292893219 and remaining feed 0.171572875. The independent cumulative result was 0.313708499. These are distinct fractions.
-- `uv run --locked python benchmarks/inference.py`: synthetic noise seed 17, ten independent groups, 30 observations, 200/200 grouped resamples accepted with seed 1. Estimated ratios 2.00198 and 0.50577; marginal percentile intervals (95%) [1.89288, 2.10998] and [0.47889, 0.53173]. Training RMSE 0.00438 mole fraction; weighted SSE 35.96052. Elapsed 1.23 s on a Windows x86-64 Ryzen 5 5600X. Percentiles describe synthetic group resampling, not joint coverage, model error or uncertainty on an experimental outcome.
+- `uv run --locked python benchmarks/inference.py`: synthetic noise seed 17, ten independent groups, 30 observations, 200/200 grouped resamples accepted with seed 1. Estimated ratios 2.00198 and 0.50577; marginal percentile intervals (95%) [1.89288, 2.10998] and [0.47889, 0.53173]. Training RMSE 0.00438 mole fraction; weighted SSE 35.96052. Elapsed 0.963 s on a Windows x86-64 Ryzen 5 5600X. Percentiles describe synthetic group resampling, not joint coverage, model error or uncertainty on an experimental outcome.
 - [Independent numerical comparison](inference.md): the IUPAC-style lagged calculation missed both targets at step 0.001. At step 0.00001 it differed by 0.00000713 maximum cumulative fraction and 0.00235% in weighted objective. This is a separate balance computation, not certification by IUPAC. The comparison with PolyKin-style integration also depended on tolerances. Keep the failing default-step comparisons visible.
-- `uv run --locked python benchmarks/information.py`: 100 synthetic observations, 57 candidates, no resampled draws. At assumed standard uncertainty 0.01 the top point was f0=0.15 and X=0.1, log-determinant increase 0.06185, 0.00241 s on the same CPU. This is a local design criterion, not evidence that the run will succeed.
+- `uv run --locked python benchmarks/information.py`: 100 synthetic observations, 57 candidates, no resampled draws. At assumed standard uncertainty 0.01 the top point was f0=0.15 and X=0.1, log-determinant increase 0.06185, 0.00244 s on the same CPU. This is a local design criterion, not evidence that the run will succeed.
 
 ### Endpoint and descriptor benchmarks
 
-`uv run --locked python benchmarks/design.py` compares 30 paired seeds (0–29), 20 observations each, on the same complete synthetic table. Lower final regret is better. Entries are means and sample standard deviations across seeds.
+`uv run --locked python benchmarks/campaigns.py` compares 30 paired seeds, 20 observations each, on a complete synthetic two-peak grid. Lower final regret is better. Each trial checks distinct IDs, coordinates and unit costs. No trial failed or violated these constraints. The intervals describe uncertainty across seeds, not new surfaces.
 
-| Method | Final regret | Optimum reached |
+| Method | Mean final regret | 95% Student t interval |
 | --- | ---: | ---: |
-| Random | 0.22266 ± 0.16566 | 7/30 |
-| Maximin | 0.18675 ± 0.09608 | 4/30 |
-| Built-in Gaussian process | 0.01172 ± 0.06419 | 29/30 |
+| Random | 0.22266 | 0.16080 to 0.28452 |
+| Maximin | 0.19990 | 0.15822 to 0.24158 |
+| Built-in Gaussian process | 0.01172 | −0.01225 to 0.03569 |
 
-Maximin reached the optimum less often than random. The built-in optimizer missed once. BayBE and BoTorch were not evaluated here. `uv run --locked python benchmarks/screen.py` produced 1,000 nine-feature vectors in 0.369 s on the Windows CPU. This does not validate a Tg predictor. No external measurements, databases or checkpoints are distributed.
+The untruncated t approximation extends below zero even though actual regret cannot be negative. The optimizer did not always find the maximum. BayBE and BoTorch were not evaluated here. `uv run --locked python benchmarks/screen.py` produced 1,000 nine-feature vectors in 0.351 s on the Windows CPU. This does not validate a Tg predictor. No external measurements, databases or checkpoints are distributed.
+
+### Independent analytic checks
+
+`uv run --locked python benchmarks/analytic.py` compares reciprocal-ratio cases against a Decimal calculation. On Windows all 1,218 supported drift points passed. Maximum relative errors were 1.87e-12 for remaining feed and instantaneous composition, 1.04e-14 for cumulative composition. The script reports unsupported cases separately, including exchange when the complementary feed rounds to one and a single trace feed that cannot identify both ratios. These are numerical checks only.
 
 ### Platform evidence
 

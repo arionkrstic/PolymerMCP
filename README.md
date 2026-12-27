@@ -20,7 +20,11 @@ The demo fits [15 synthetic observations](examples/synthetic.csv), predicts a he
 
 To keep a report, run the printed export command with `uv run --no-sync` in front. Open `report/report.html` locally. Add `--json` to the demo to see the job IDs, prediction and expected information gain.
 
+To check stored records and files, run `uv run --no-sync polymermcp audit --project ../polymer-example`.
+
 ## Analyze your runs
+
+Start with `uv run --no-sync polymermcp template iupac_v1 --out runs.csv`. Replace the synthetic rows with your own observations. For molecular weights, thermal analysis or campaigns, use `sec_v1`, `dsc_v1` or `campaign_v1` instead.
 
 Check the [CSV fields and units](docs/data.md) first. The model assumes a closed batch, constant terminal-model ratios, matched conditions and a fixed monomer order. Fit cumulative M1 mole fraction, not an instantaneous measurement. Do not treat an inconclusive fit as a recipe.
 

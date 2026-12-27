@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -92,6 +93,16 @@ def main() -> None:
         env = work / "candidate"
         updater._install(env, wheels, work)
         updater._smoke(env, version, work)
+        subprocess.run(
+            [
+                sys.executable,
+                str(root / "benchmarks" / "acceptance.py"),
+                "--python",
+                str(updater._python(env)),
+            ],
+            check=True,
+            timeout=330,
+        )
     if sys.platform == "linux":
         for source in (next(dist.glob("*.whl")), next(dist.glob("*.tar.gz")), lock):
             shutil.copyfile(source, args.out / source.name)

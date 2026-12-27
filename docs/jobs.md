@@ -103,3 +103,7 @@ least-squares linear drift over the full series. Each range and the drift are di
 the overall mean. `passed` requires all three ratios to be at most 0.01. This heuristic
 can miss autocorrelation, periodicity or a poorly sampled regime. It does not establish
 stationarity, equilibration, convergence or physical validity.
+
+## Offline simulation exchange
+
+Use `polymermcp.exchange.request_bundle(protocol)` to serialize an approved request, then `read_result(request, response)` from the same module to check a returned bundle. Both inputs are bytes. This is file exchange; no remote connection or simulation is started. `polymermcp.replicates` analyzes paired density and energy traces. The optional Linux check runs only a fixed Lennard-Jones fluid. It does not test polymer construction or establish a density prediction.

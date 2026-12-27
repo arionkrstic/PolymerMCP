@@ -33,6 +33,14 @@ def parser(parser_class=argparse.ArgumentParser):
     def command(name, help):
         return sub.add_parser(name, help=help, allow_abbrev=False)
 
+    c = command("template", "Start a CSV from a synthetic example")
+    c.add_argument("profile", help="iupac_v1, sec_v1, dsc_v1 or campaign_v1")
+    c.add_argument("--out", type=Path, help="Write a new CSV file instead of printing it")
+    command("audit", "Check project records and files without changing them")
+    c = command("screen", "Screen glass transition temperatures from local JSON data")
+    c.add_argument("training", type=Path)
+    c.add_argument("queries", type=Path)
+    c.add_argument("--seed", type=int, default=1)
     command("doctor", "Check dependencies and a known composition").add_argument(
         "--mcp", action="store_true", help="Test an isolated stdio server with the official client"
     )
@@ -145,6 +153,23 @@ def dispatch(project: Path | None, op: str, a: dict):
     from .service import call, work
 
     root = project or Path.cwd()
+    if op == "template":
+        from .templates import template
+
+        csv = template(a["profile"])
+        if a.get("out") is None:
+            return {"csv": csv, "evidence": "synthetic"}
+        with a["out"].open("xb") as destination:
+            destination.write(csv.encode("utf-8"))
+        return {"file": str(a["out"]), "evidence": "synthetic"}
+    if op == "audit":
+        from .audit import audit_project
+
+        return audit_project(root)
+    if op == "screen":
+        from .screening import screen_local
+
+        return screen_local(load(a["training"]), load(a["queries"]), seed=a["seed"])
     if op == "doctor":
         from .kinetics import instant
         from .server import schemas
@@ -297,6 +322,8 @@ def main() -> int:
                 )
             else:
                 print("To keep the results, run polymermcp demo --offline --project example")
+        elif not options.json and name == "template" and "csv" in data:
+            print(data["csv"], end="")
         elif not options.json and name == "doctor":
             print(f"PolymerMCP {__version__} is ready. Try polymermcp demo --offline")
         else:

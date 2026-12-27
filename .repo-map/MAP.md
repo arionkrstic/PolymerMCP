@@ -2,11 +2,11 @@
 
 Search `.repo-map/symbols.txt` for a name or path. Rows are path:line kind name; a dash means path only. Verify against source.
 
-81 files, 60 parsed. Directory samples:
+106 files, 85 parsed. Directory samples:
 
-- tests/ (31): test_design.py, test_distribution.py, test_foundation.py, test_identity.py
-- src/polymermcp/ (21): __init__.py, __main__.py, cli.py, demo.py
+- tests/ (44): test_acceptance.py, test_analytic.py, test_ask_tell.py, test_audit.py
+- src/polymermcp/ (28): __init__.py, __main__.py, audit.py, cli.py
 - docs/ (15): architecture.md, data.md, design.md, distribution.md
-- benchmarks/ (7): design.py, inference.py, information.py, native.py
+- benchmarks/ (11): acceptance.py, analytic.py, campaigns.py, design.py
 - ./ (6): CHANGELOG.md, CONTRIBUTING.md, README.md, SECURITY.md
-- examples/ (1): generate.py
+- examples/ (2): ask_tell.py, generate.py

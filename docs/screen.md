@@ -13,6 +13,10 @@ loads no model artifacts. Pass the live fit, not a path, pickle, registry ID or 
 `poly_screen` is not exposed over MCP. Call the Python functions directly. One model covers one `conditions_id`, one evidence kind
 and one endpoint: glass transition temperature **in kelvin**. No unit conversions.
 
+## Run from the checkout
+
+Save the training and query arrays below as separate UTF-8 files (up to 4 MiB each). Run `uv run --no-sync polymermcp screen training.json queries.json --json`. The response lists software versions, input digests, validation results and predictions in query order. To include the random forest, install the optional dependencies with `uv sync --locked --group ml` first. An abstention means there is no supported estimate for that query.
+
 ## Training JSON and evidence
 
 `rows` is an array. This synthetic example shows one complete one-record source;
