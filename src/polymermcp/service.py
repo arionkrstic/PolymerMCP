@@ -25,7 +25,12 @@ def encode(value: object) -> bytes:
 
 
 def pin() -> dict:
+    modules = ("domain.py", "kinetics.py", "inference.py")
+    source = b"\0".join(
+        Path(__file__).with_name(m).read_text(encoding="utf8").encode() for m in modules
+    )
     return {
+        "implementation": hashlib.sha256(source).hexdigest(),
         "version": __version__,
         "solver": SOLVER_INFO,
         "estimator": "grouped-nls-v1",
@@ -35,7 +40,15 @@ def pin() -> dict:
 
 
 def check_pin(payload: dict):
-    if payload["method"] != pin():
+    expected = pin()
+    method = dict(payload["method"])
+    # The first development build predates implementation fingerprints.
+    if "implementation" not in method and method.get("version") == "0.1.0.dev1":
+        method["implementation"] = (
+            "ab1961f068f1ee9960abefa30893cd4a515134e19366db8ce6f37933d154ca16"
+        )
+    # A packaging-only change can replay identical mathematics and dependencies.
+    if not method.pop("version", None) or not expected.pop("version") or method != expected:
         raise Problem(
             "environment_mismatch",
             "Restore the recorded version and locked dependencies before replay",
@@ -96,16 +109,29 @@ def work(root: Path) -> int:
 
 def start(root: Path):
     # A client may disconnect immediately. Never share its protocol or stderr pipes.
-    args = [sys.executable, "-B", "-m", "polymermcp", "worker", "--project", str(root)]
-    subprocess.Popen(
-        args,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        close_fds=True,
-        start_new_session=os.name != "nt",
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    from .updater import ROOT_VAR, _register_job
+
+    env = os.environ.copy()
+    env.pop("POLYMERMCP_SWITCH_OWNER", None)
+    marker = _register_job() if env.get(ROOT_VAR) else None
+    if marker:
+        env["POLYMERMCP_HANDOFF"] = marker.name
+    args = [sys.executable, "-I", "-B", "-m", "polymermcp", "worker", "--project", str(root)]
+    try:
+        subprocess.Popen(
+            args,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            start_new_session=os.name != "nt",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except OSError:
+        if marker:
+            marker.unlink()
+        raise
 
 
 def lookup(p: Project, a: dict) -> dict:

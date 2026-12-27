@@ -52,7 +52,7 @@ def main():
     else:
         assert not os.environ.get("PYTHONPATH")
         assert "--json" in sys.argv
-        print(json.dumps({{"ok": {not broken}, "version": "{version}"}}))
+        print(json.dumps({{"ok": {not broken}, "mcp_initialized": True, "matched": True, "version": "{version}"}}))
 '''
     wheel = io.BytesIO()
     with ZipFile(wheel, "w") as archive:

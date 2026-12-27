@@ -362,12 +362,13 @@ def _install(env, wheels, work):
 def _smoke(env, version, work):
     result = _run(_cli(env, "--version"), work).decode().strip()
     _require(result and Version(result.split()[-1]) == Version(version), "Wrong installed version")
-    for args in (("doctor", "--json"), ("demo", "--offline", "--json")):
+    for args in (("doctor", "--mcp", "--json"), ("demo", "--offline", "--json")):
         result = json.loads(_run(_cli(env, *args), work))
         _require(
             isinstance(result, dict)
             and result
-            and result.get("ok", True) is True
+            and result.get("ok") is True
+            and result.get("mcp_initialized" if args[0] == "doctor" else "matched") is True
             and not result.get("error"),
             "Candidate smoke test failed",
             "smoke_failed",
@@ -475,6 +476,10 @@ def active_job():
     """Hold a switch inhibitor for the full lifetime of a managed background job."""
     marker = _register_job()
     try:
+        handoff = os.environ.pop("POLYMERMCP_HANDOFF", "")
+        if handoff:
+            _require(re.fullmatch("job-[a-f0-9]{32}", handoff), "Invalid worker handoff")
+            marker.with_name(handoff).unlink()
         yield
     finally:
         marker.unlink()
@@ -522,6 +527,10 @@ def _result(root, status, current, target):
         "current": current,
         "target": target,
         "launcher": str(root / "launcher.py"),
+        "repository": REPO,
+        "release_notes": f"https://github.com/{REPO}/releases/tag/v{target}",
+        "minimum_free_gib": 5,
+        "project_migration": "none; only project schema 1 is supported",
     }
 
 
@@ -546,6 +555,11 @@ def _upgrade(root, previous, check, dry_run, version, channel):
                 return _result(root, "current", current, target)
             if check:
                 return _result(root, "available", current, target)
+            _require(
+                shutil.disk_usage(root).free >= 5 * MAX_BUNDLE,
+                "Free at least 5 GiB of disk space before updating",
+                "disk_space",
+            )
             wheels = _fetch(work, target)
             if dry_run:
                 return _result(root, "verified", current, target)

@@ -26,7 +26,9 @@ def parser():
     def command(name, help):
         return sub.add_parser(name, help=help, allow_abbrev=False)
 
-    command("doctor", "Check dependencies and a known composition")
+    command("doctor", "Check dependencies and a known composition").add_argument(
+        "--mcp", action="store_true", help="Test an isolated stdio server with the official client"
+    )
     command("init", "Create a project without replacing existing data")
     command("demo", "Run the synthetic workflow in a new project").add_argument(
         "--offline", action="store_true", required=True
@@ -118,6 +120,10 @@ def dispatch(project: Path | None, op: str, a: dict):
         from .kinetics import instant
         from .server import schemas
 
+        if a.get("mcp"):
+            from .health import check_stdio
+
+            check_stdio()
         packages = capabilities()
         ok = abs(instant(0.4, 2, 0.5) - 4 / 7) < 1e-10 and all(
             packages[k]["available"] for k in ("numpy", "scipy", "rdkit", "mcp")
@@ -129,6 +135,7 @@ def dispatch(project: Path | None, op: str, a: dict):
             "version": __version__,
             "python": sys.version.split()[0],
             "packages": packages,
+            "mcp_initialized": bool(a.get("mcp")),
             "tools": [s["name"] for s in schemas()],
         }
     if op == "demo":
@@ -141,6 +148,8 @@ def dispatch(project: Path | None, op: str, a: dict):
     if op == "update" or op == "rollback":
         from . import updater
 
+        if a.get("channel") == "prerelease":
+            a["channel"] = "preview"
         return updater.update(**a) if op == "update" else updater.rollback()
     if op == "init":
         Project(root, create=True)
