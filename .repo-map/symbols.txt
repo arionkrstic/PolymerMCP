@@ -1,0 +1,17 @@
+CONTRIBUTING.md:-
+README.md:-
+docs/architecture.md:-
+examples/generate.py:6 function example
+pyproject.toml:-
+src/polymermcp/__init__.py:-
+src/polymermcp/domain.py:12 class Record
+src/polymermcp/domain.py:16 class Pair
+src/polymermcp/domain.py:21 method distinct
+src/polymermcp/domain.py:27 class Observation
+src/polymermcp/domain.py:36 method balance
+src/polymermcp/domain.py:42 class Problem
+src/polymermcp/domain.py:43 method __init__
+src/polymermcp/domain.py:55 function capabilities
+tests/test_foundation.py:8 function test_contract
+tests/test_foundation.py:16 function test_physical_rows
+tests/test_foundation.py:33 function test_doctor

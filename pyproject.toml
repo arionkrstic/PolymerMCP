@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "polymermcp"
+version = "0.1.0.dev1"
+description = "Local, reproducible binary copolymerization analysis"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "numpy>=2.2,<3", "scipy>=1.15,<2", "pydantic>=2.10,<3", "pint>=0.24,<1",
+  "rdkit>=2025.3", "mcp>=1.20,<2", "jsonschema>=4.23,<5", "filelock>=3.18",
+  "platformdirs>=4.3", "packaging>=25", "psutil>=6",
+]
+[project.scripts]
+polymermcp = "polymermcp.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff", "mypy", "hatchling==1.33.0", "build", "twine"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+[tool.ruff]
+line-length = 100
+[tool.mypy]
+ignore_missing_imports = true
+check_untyped_defs = true
