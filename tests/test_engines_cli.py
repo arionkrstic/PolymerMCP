@@ -14,6 +14,8 @@ from polymermcp import engines
 from polymermcp.cli import main, parser
 from polymermcp.domain import Problem
 
+ENGINE_NAMES = {"polykin", "baybe", "radonpy", "iupac", "smipoly", "polyomics", "consensus"}
+
 
 def _install_metadata(monkeypatch, versions: dict[str, Any]):
     def fake_version(dist: str) -> Any:
@@ -86,16 +88,24 @@ def test_catalog_allowlist_metadata_and_no_optional_imports(monkeypatch, capsys,
         return real_import(name, package)
 
     monkeypatch.setattr(importlib, "import_module", spy_import)
-    _install_adapter(monkeypatch, "polykin")
-    _install_adapter(monkeypatch, "baybe")
-    _install_adapter(monkeypatch, "radonpy")
-    _install_adapter(monkeypatch, "iupac")
+    for name in ENGINE_NAMES:
+        _install_adapter(monkeypatch, name)
 
     data = json.loads(_invoke(monkeypatch, capsys, "engines"))
     assert not list(tmp_path.iterdir())
     assert imported == []
     assert data["project_required"] is False
-    assert set(data["engines"]) == {"polykin", "baybe", "radonpy", "iupac"}
+    assert set(data["engines"]) == ENGINE_NAMES
+    smipoly = data["engines"]["smipoly"]
+    assert smipoly["requirement"] == "smipoly==1.1.2"
+    assert smipoly["status"] == "missing"
+    assert smipoly["next_command"] == "polymermcp engines smipoly --example"
+    for name in ("polyomics", "consensus"):
+        entry = data["engines"][name]
+        assert entry["builtin"] is True
+        assert entry["status"] == "ready"
+        assert entry["verified"] is False
+        assert entry["next_command"] == f"polymermcp engines {name} --demo"
 
     polykin = data["engines"]["polykin"]
     assert polykin["requirement"] == "polykin==0.8.0"
@@ -136,12 +146,23 @@ def test_catalog_allowlist_metadata_and_no_optional_imports(monkeypatch, capsys,
     assert "baybe" in text and "0.15.0" in text and "baybe==0.16.0" in text
     assert "radonpy" in text and "radonpy==1.0.0" in text
     assert "iupac" in text and "built-in" in text
+    assert "smipoly==1.1.2" in text
+    assert "polymermcp engines polyomics --demo" in text
+    assert "polymermcp engines consensus --demo" in text
     assert "compare cumulative predictions at supplied reactivity ratios" in text.lower()
     assert "polymermcp engines polykin --demo" in text
     assert "polymermcp engines baybe --example" in text
     assert "|" not in text and "·" not in text
     assert "metadata unverified" in text
     assert "ready" not in text.lower()
+
+
+def test_engines_help_lists_the_allowlist(capsys):
+    with pytest.raises(SystemExit) as exc:
+        parser().parse_args(["engines", "--help"])
+    assert exc.value.code == 0
+    help_text = capsys.readouterr().out
+    assert all(name in help_text for name in ENGINE_NAMES)
 
 
 def test_catalog_missing_adapter_and_blocked_module(monkeypatch):
@@ -341,6 +362,15 @@ def test_action_and_allowlist_errors(monkeypatch, capsys, args):
     assert detail["code"] == "invalid_input"
 
 
+@pytest.fixture
+def no_engine_calls(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Invalid input reached dependency checks or adapter loading")
+
+    monkeypatch.setattr(engines, "_require_dependency", unexpected)
+    monkeypatch.setattr(engines, "_load_adapter", unexpected)
+
+
 @pytest.mark.parametrize(
     ("raw", "expected_code"),
     [
@@ -361,17 +391,62 @@ def test_action_and_allowlist_errors(monkeypatch, capsys, args):
         (b"null", "invalid_input"),
         (b"[" * 5000 + b"]" * 5000, "invalid_input"),
         (b'{"a":' * 5000 + b"1" + b"}" * 5000, "invalid_input"),
+        (b'{"a":' + b"[" * 5000 + b"]" * 5000 + b"}", "invalid_input"),
+        (rb'{"a":["\ud800"]}', "invalid_input"),
+        (rb'{"a":{"\udfff":0}}', "invalid_input"),
         (b'{"a":"' + b"x" * (1024 * 1024) + b'"}', "too_large"),
     ],
 )
 def test_input_file_rejects_malformed_and_oversized_json(
-    monkeypatch, capsys, tmp_path, raw, expected_code
+    monkeypatch, capsys, tmp_path, no_engine_calls, raw, expected_code
 ):
-    _install_metadata(monkeypatch, {})
     src = tmp_path / "bad.json"
     src.write_bytes(raw)
     detail = _invoke(monkeypatch, capsys, "engines", "polykin", "--input", src, code=2)
     assert detail["code"] == expected_code
+
+
+def _nested_payload(kind, depth):
+    # Count containers, including the root object, but not scalar leaves.
+    value: Any = '"\\' + "[{" * 100 + "\U0001f9ea"
+    for _ in range(depth - 1):
+        value = {"x": value} if kind == "object" else [value]
+    return {"root": value}
+
+
+@pytest.mark.parametrize("kind", ["object", "array"])
+def test_json_depth_boundary_round_trips(monkeypatch, capsys, tmp_path, kind):
+    payload = _nested_payload(kind, 64)
+    _install_metadata(monkeypatch, {"polykin": "0.8.0"})
+    _install_adapter(monkeypatch, "polykin", example_fn=lambda: payload, run_fn=lambda p: p)
+    assert engines.example("polykin") == payload
+    assert engines.run("polykin", payload) == payload
+    path = tmp_path / "boundary.json"
+    path.write_bytes(json.dumps(payload).encode("ascii"))
+    data = json.loads(_invoke(monkeypatch, capsys, "engines", "polykin", "--input", path))
+    assert data["result"] == payload
+
+
+@pytest.mark.parametrize("kind", ["object", "array"])
+def test_excess_depth_rejected_before_decode_or_backend(
+    monkeypatch, capsys, tmp_path, no_engine_calls, kind
+):
+    payload = _nested_payload(kind, 65)
+    raw = json.dumps(payload)
+    path = tmp_path / "deep.json"
+    path.write_bytes(raw.encode("ascii"))
+    loads = json.loads
+
+    def guarded_loads(data, *args, **kwargs):
+        assert data != raw, "over-depth input reached the recursive JSON decoder"
+        return loads(data, *args, **kwargs)
+
+    monkeypatch.setattr(engines.json, "loads", guarded_loads)
+    detail = _invoke(monkeypatch, capsys, "engines", "polykin", "--input", path, code=2)
+    assert detail["code"] == "invalid_input"
+    with pytest.raises(Problem) as exc:
+        engines.run("polykin", payload)
+    assert exc.value.detail["code"] == "invalid_input"
 
 
 def test_input_exact_1mib_and_missing_file(monkeypatch, capsys, tmp_path):
@@ -389,6 +464,78 @@ def test_input_exact_1mib_and_missing_file(monkeypatch, capsys, tmp_path):
     detail = _invoke(monkeypatch, capsys, "engines", "polykin", "--input", missing, code=2)
     assert detail["code"] == "invalid_input"
     assert "init" not in detail["message"]
+
+
+def test_python_input_byte_limit_counts_expanded_utf8(monkeypatch):
+    shared = ["é" * 1024]
+    payload = {"a": shared, "b": shared, "pad": ""}
+    size = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    payload["pad"] = "x" * (1024 * 1024 - size)
+
+    def check_clone(clean):
+        assert clean["a"] == clean["b"] == shared
+        assert clean["a"] is not clean["b"] and clean["a"] is not shared
+        return {"ok": True}
+
+    _install_adapter(monkeypatch, "iupac", run_fn=check_clone)
+    assert engines.run("iupac", payload) == {"ok": True}
+    payload["pad"] += "x"
+    with pytest.raises(Problem) as exc:
+        engines.run("iupac", payload)
+    assert exc.value.detail["code"] == "too_large"
+
+
+def test_invalid_python_data_never_reaches_encoder_or_backend(monkeypatch, no_engine_calls):
+    cycle = []
+    cycle.append({"back": cycle})
+    tree: Any = [0]
+    for _ in range(20):
+        tree = [tree, tree]
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Unbounded or malformed Python input reached json.dumps")
+
+    monkeypatch.setattr(engines.json, "dumps", unexpected)
+    for value in (cycle, tree, "\ud800", {"\udfff": 1}, float("inf"), float("nan")):
+        with pytest.raises(Problem) as exc:
+            engines.run("polykin", {"nested": [value]})
+        assert exc.value.detail["code"] == "invalid_input"
+    with pytest.raises(Problem) as exc:
+        engines.run("polykin", {"shared": ["x" * 65536] * 64})
+    assert exc.value.detail["code"] == "too_large"
+
+
+def test_examples_and_results_reject_invalid_json_before_encoding(monkeypatch):
+    cycle = []
+    cycle.append(cycle)
+    tree: Any = {}
+    for _ in range(20):
+        tree = {"a": tree, "b": tree}
+    dumps = json.dumps
+
+    def only_input(value, *args, **kwargs):
+        assert value == {}, "invalid adapter data reached json.dumps"
+        return dumps(value, *args, **kwargs)
+
+    monkeypatch.setattr(engines.json, "dumps", only_input)
+    for bad in (
+        _nested_payload("array", 65),
+        _nested_payload("object", 65),
+        {"x": tree},
+        {"x": cycle},
+        {"x": [float("-inf")]},
+        {"x": "\ud800"},
+        {"\udfff": 1},
+    ):
+        _install_adapter(
+            monkeypatch, "iupac", example_fn=lambda bad=bad: bad, run_fn=lambda _p, bad=bad: bad
+        )
+        with pytest.raises(Problem) as example_error:
+            engines.example("iupac")
+        assert example_error.value.detail["code"] == "invalid_result"
+        with pytest.raises(Problem) as result_error:
+            engines.run("iupac", {})
+        assert result_error.value.detail["code"] == "invalid_result"
 
 
 def test_run_validates_python_payload_and_help():
@@ -495,7 +642,7 @@ def test_run_validates_python_payload_and_help():
 def test_metadata_errors_affect_only_affected_engines_and_fail_closed(
     monkeypatch, capsys, tmp_path, versions, affected, broken_dist, forbidden
 ):
-    _install_metadata(monkeypatch, versions)
+    _install_metadata(monkeypatch, {"smipoly": "1.1.2", **versions})
     loaded = False
 
     def spy_import(name, package=None):
@@ -507,9 +654,8 @@ def test_metadata_errors_affect_only_affected_engines_and_fail_closed(
     monkeypatch.delitem(sys.modules, f"polymermcp.engine_{affected}", raising=False)
     monkeypatch.setattr(importlib, "import_module", spy_import)
     monkeypatch.setattr(importlib.util, "find_spec", lambda _name: object())
-    for other in ("polykin", "baybe", "radonpy", "iupac"):
-        if other != affected:
-            _install_adapter(monkeypatch, other)
+    for other in ENGINE_NAMES - {affected}:
+        _install_adapter(monkeypatch, other)
 
     data = json.loads(_invoke(monkeypatch, capsys, "engines"))
     entry = data["engines"][affected]
@@ -519,10 +665,9 @@ def test_metadata_errors_affect_only_affected_engines_and_fail_closed(
     assert entry["verification"] == "none"
     assert broken_dist in entry["metadata_errors"]
     assert forbidden not in json.dumps(entry)
-    for other in ("polykin", "baybe", "radonpy", "iupac"):
-        if other != affected:
-            assert data["engines"][other]["status"] == "ready"
-            assert data["engines"][other]["available"] is True
+    for other in ENGINE_NAMES - {affected}:
+        assert data["engines"][other]["status"] == "ready"
+        assert data["engines"][other]["available"] is True
 
     text = _invoke(monkeypatch, capsys, "engines", human=True)
     assert f"metadata problem for {broken_dist}" in text

@@ -88,7 +88,11 @@ def parser(parser_class=argparse.ArgumentParser):
     )
     c = command("engines", "Check dependencies and run examples or JSON inputs")
     c.epilog = "Use --human for a short list or --json for scripts. No project is needed."
-    c.add_argument("engine", nargs="?", help="Engine name: polykin, baybe, radonpy or iupac")
+    c.add_argument(
+        "engine",
+        nargs="?",
+        help="Engine name: polykin, baybe, radonpy, iupac, smipoly, polyomics or consensus",
+    )
     action = c.add_mutually_exclusive_group()
     action.add_argument("--example", action="store_true", help="Print a raw JSON input example")
     action.add_argument("--demo", action="store_true", help="Run the synthetic example")
@@ -521,37 +525,142 @@ def _fmt_caps(caps: object) -> str | None:
     return None
 
 
+def _summarize_smipoly(result: dict) -> list[str] | None:
+    products = result.get("products")
+    declined = result.get("declined")
+    if (
+        result.get("evidence") != "hypothetical"
+        or not isinstance(products, list)
+        or not isinstance(declined, list)
+    ):
+        return None
+    lines = [
+        f"Hypothetical repeat units: {len(products)}",
+        f"Monomers declined: {len(declined)}",
+    ]
+    for product in products[:3]:
+        if not isinstance(product, dict) or not isinstance(product.get("psmiles"), str):
+            return None
+        unit = product["psmiles"]
+        if len(unit) <= 70:
+            lines.append(f"  {unit}")
+    if products:
+        lines.append("Check synthesis feasibility before using these structures.")
+    elif declined:
+        lines.append("Try monomers with a single terminal vinyl group.")
+    return lines
+
+
+def _summarize_polyomics(result: dict) -> list[str] | None:
+    records = result.get("records")
+    groups = result.get("independent_groups")
+    ready = result.get("screen_ready")
+    temperatures = result.get("tg_range_K")
+    if (
+        result.get("evidence") != "simulated"
+        or type(records) is not int
+        or type(ready) is not bool
+        or not isinstance(temperatures, dict)
+        or not _is_number(temperatures.get("min"))
+        or not _is_number(temperatures.get("max"))
+    ):
+        return None
+    low = _fmt_num(temperatures["min"])
+    high = _fmt_num(temperatures["max"])
+    if groups is None and result.get("screen_compatible") is False:
+        check = "Catalog only. These records lack a supported screening format."
+    elif type(groups) is int:
+        status = "passed" if ready else "need at least 4 groups"
+        check = f"Screening check: {groups} independent groups ({status})."
+    else:
+        return None
+    lines = [f"Simulated records: {records}", f"Glass transition: {low} to {high} K", check]
+    if result.get("duplicate_rows"):
+        lines.append(f"Rows with repeated structures: {result['duplicate_rows']}")
+    lines.append("No model was trained or experimentally validated.")
+    return lines
+
+
+def _summarize_comparisons(result: dict, *, consensus: bool) -> list[str] | None:
+    comparisons = result.get("comparisons")
+    if not isinstance(comparisons, dict) or not comparisons:
+        return None
+    step_lines: list[str] = []
+    for step_key, entry in comparisons.items():
+        if not isinstance(step_key, str) or not step_key or not isinstance(entry, dict):
+            return None
+        step = entry.get("step")
+        if "step" in entry and (not _is_number(step) or step <= 0):
+            return None
+        agrees_fraction = entry.get("agrees_fraction")
+        agrees_sse = entry.get("agrees_sse")
+        diff = entry.get("max_abs_fraction_diff")
+        if type(agrees_fraction) is not bool or type(agrees_sse) is not bool:
+            return None
+        if not _is_number(diff) or diff < 0:
+            return None
+        frac_status = "passed" if agrees_fraction else "failed"
+        sse_status = "passed" if agrees_sse else "failed"
+        title = f"Step {step_key}"
+        if consensus:
+            if step_key == "polykin":
+                title = "PolyKin cumulative composition"
+            else:
+                title = f"IUPAC step {step_key.removeprefix('iupac_')}"
+        step_lines.extend(
+            [
+                title,
+                f"  Composition: {frac_status} (max diff {_fmt_num(diff)})",
+                f"  SSE: {sse_status}",
+            ]
+        )
+    if not consensus:
+        return step_lines
+    polykin = result.get("polykin")
+    overall = result.get("all_agree")
+    ranked = result.get("recommendations")
+    spread = result.get("largest_numerical_spread")
+    if (
+        result.get("evidence") != "numerical_comparison"
+        or type(overall) is not bool
+        or not isinstance(polykin, dict)
+        or not isinstance(ranked, list)
+        or not isinstance(spread, dict)
+        or not _is_number(spread.get("value"))
+    ):
+        return None
+    if polykin.get("status") == "not_requested":
+        step_lines.append("PolyKin: not requested.")
+    elif polykin.get("status") == "compared" and type(polykin.get("agrees")) is bool:
+        drift = "passed" if polykin["agrees"] else "failed"
+        step_lines.append(f"PolyKin drift: {drift}.")
+    else:
+        return None
+    verdict = "passed" if overall else "failed"
+    lines = [
+        f"Numerical agreement at fixed ratios: {verdict}.",
+        f"Largest composition spread: {_fmt_num(spread['value'])}",
+        *step_lines,
+        "These checks don't establish experimental accuracy.",
+    ]
+    if ranked:
+        first = ranked[0]
+        if not isinstance(first, dict) or not all(_is_number(first.get(k)) for k in ("f0", "X")):
+            return None
+        feed, conversion = _fmt_num(first["f0"]), _fmt_num(first["X"])
+        lines.append(f"Top candidate for review: f0 = {feed}, X = {conversion}.")
+    return lines
+
+
 def _summarize_engine_result(engine: object, result: object) -> list[str] | None:
     if not isinstance(result, dict):
         return None
-    if engine == "iupac":
-        comparisons = result.get("comparisons")
-        if not isinstance(comparisons, dict) or not comparisons:
-            return None
-        step_lines: list[str] = []
-        for step_key, entry in comparisons.items():
-            if not isinstance(step_key, str) or not step_key or not isinstance(entry, dict):
-                return None
-            step = entry.get("step")
-            if "step" in entry and (not _is_number(step) or step <= 0):
-                return None
-            agrees_fraction = entry.get("agrees_fraction")
-            agrees_sse = entry.get("agrees_sse")
-            diff = entry.get("max_abs_fraction_diff")
-            if type(agrees_fraction) is not bool or type(agrees_sse) is not bool:
-                return None
-            if not _is_number(diff) or diff < 0:
-                return None
-            frac_status = "passed" if agrees_fraction else "failed"
-            sse_status = "passed" if agrees_sse else "failed"
-            step_lines.extend(
-                [
-                    f"Step {step_key}",
-                    f"  Composition: {frac_status} (max diff {_fmt_num(diff)})",
-                    f"  SSE: {sse_status}",
-                ]
-            )
-        return step_lines
+    if engine == "smipoly":
+        return _summarize_smipoly(result)
+    if engine == "polyomics":
+        return _summarize_polyomics(result)
+    if engine in ("iupac", "consensus"):
+        return _summarize_comparisons(result, consensus=engine == "consensus")
     if engine == "polykin":
         agrees = result.get("agrees")
         errors = result.get("max_abs_error")
@@ -663,6 +772,8 @@ def _format_engines_result(data: dict) -> str:
     if mode == "demo":
         header = f"Synthetic demo for {engine} (sample data only)."
         fallback_header = f"Synthetic demo result for {engine} (sample data only)."
+    elif engine == "polyomics" and isinstance(result, dict) and result.get("synthetic_fixture"):
+        header = fallback_header = "PolyOmics result for the synthetic example."
     else:
         header = f"Result for {engine}."
         fallback_header = header

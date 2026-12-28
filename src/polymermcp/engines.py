@@ -4,6 +4,7 @@ import importlib
 import importlib.metadata
 import importlib.util
 import json
+import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,6 +16,11 @@ from typing import Any
 from .domain import Problem
 
 MAX_INPUT_BYTES = 1024 * 1024
+_MAX_RESULT_BYTES = 8 * MAX_INPUT_BYTES
+_MAX_DEPTH = 64
+# Even a compact array of single digits needs two bytes per value.
+_MAX_NODES = MAX_INPUT_BYTES // 2
+_ESCAPED = re.compile(r'["\\\x00-\x1f]')
 
 
 @dataclass(frozen=True)
@@ -71,6 +77,28 @@ _SPECS: dict[str, _EngineSpec] = {
             scope=(
                 "Built-in numerical check comparing cumulative predictions at supplied reactivity "
                 "ratios, adapted from CC0 V15. Contour fitting is outside this engine's scope."
+            ),
+            builtin=True,
+        ),
+        _EngineSpec(
+            name="smipoly",
+            task="Generate hypothetical vinyl repeat units",
+            scope="Check simple terminal vinyl monomers. Synthesis remains unverified.",
+            distribution="smipoly",
+            required_version="1.1.2",
+        ),
+        _EngineSpec(
+            name="polyomics",
+            task="Check simulated PolyOmics records for screening",
+            scope="Check local records and independent groups without training a model.",
+            builtin=True,
+        ),
+        _EngineSpec(
+            name="consensus",
+            task="Compare composition calculations at fixed ratios",
+            scope=(
+                "Compare numerical predictions with IUPAC and optionally polykin==0.8.0. "
+                "Set include_polykin to true to request PolyKin."
             ),
             builtin=True,
         ),
@@ -284,36 +312,121 @@ def _finite(token: str) -> float:
     return value
 
 
-def _validate_json_structure(value: Any, label: str, *, error_code: str) -> None:
+def _check_file_depth(text: str) -> None:
+    """Bound nesting before the recursive decoder. Leave syntax checks to json.loads."""
+    depth = 0
+    quoted = escaped = False
+    for char in text:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char in "[{":
+            depth += 1
+            if depth > _MAX_DEPTH:
+                raise ValueError("JSON nesting limit exceeded")
+        elif char in "]}":
+            depth -= 1
+            if depth < 0:
+                raise ValueError("Unmatched closing delimiter")
+
+
+def _validate_json_structure(
+    value: dict, label: str, *, error_code: str, max_bytes: int | None = None
+) -> None:
+    """Measure the expanded JSON tree without expanding shared containers."""
+    limit = max_bytes if max_bytes is not None else _MAX_RESULT_BYTES
     active: set[int] = set()
-    stack: list[tuple[Any, bool]] = [(value, False)]
-    while stack:
-        current, exiting = stack.pop()
-        if exiting:
-            active.remove(id(current))
-            continue
-        if isinstance(current, tuple):
-            raise Problem(error_code, f"Expected JSON arrays, not tuples, for {label}.")
-        if isinstance(current, dict):
-            obj_id = id(current)
-            if obj_id in active:
-                raise Problem(error_code, f"Expected finite JSON data for {label}.")
-            active.add(obj_id)
-            stack.append((current, True))
-            for key, item in current.items():
-                if not isinstance(key, str):
-                    raise Problem(error_code, f"Expected string object keys for {label}.")
-                if isinstance(item, (dict, list, tuple)):
-                    stack.append((item, False))
-        elif isinstance(current, list):
-            obj_id = id(current)
-            if obj_id in active:
-                raise Problem(error_code, f"Expected finite JSON data for {label}.")
-            active.add(obj_id)
-            stack.append((current, True))
-            for item in current:
-                if isinstance(item, (dict, list, tuple)):
-                    stack.append((item, False))
+    # Subtree height, expanded node count and compact UTF-8 bytes.
+    memo: dict[int, tuple[int, int, int]] = {}
+    # Charge literal conversion work separately from the expanded byte count.
+    remaining = limit
+    visits = 0
+
+    def oversized() -> Problem:
+        if max_bytes is not None:
+            return Problem("too_large", "Supply a JSON input object up to 1 MiB.", ["input"])
+        return Problem(error_code, f"Expected at most 8 MiB of JSON for {label}.")
+
+    def string_size(text: str) -> int:
+        # Bound literal work even for a wide list of references to one huge string.
+        nonlocal remaining
+        if len(text) > remaining:
+            raise oversized()
+        size = 2 + len(text.encode("utf-8"))
+        for match in _ESCAPED.finditer(text):
+            size += 1 if match[0] in '"\\\b\f\n\r\t' else 5
+        remaining -= size
+        if remaining < 0:
+            raise oversized()
+        return size
+
+    def measure(item: Any, depth: int) -> tuple[int, int, int]:
+        nonlocal remaining, visits
+        visits += 1
+        if visits > _MAX_NODES:
+            raise ValueError("JSON work limit exceeded")
+        if type(item) is str:
+            return 0, 1, string_size(item)
+        if item is None or type(item) is bool:
+            return 0, 1, 5 if item is False else 4
+        if type(item) is int or type(item) is float:
+            if type(item) is float and not isfinite(item):
+                raise ValueError("Non-finite number")
+            if type(item) is int and item.bit_length() > 4 * sys.int_info.default_max_str_digits:
+                raise ValueError("Integer too large")
+            digits = len(str(item))
+            remaining -= digits
+            if remaining < 0:
+                raise oversized()
+            return 0, 1, digits
+        if type(item) is not dict and type(item) is not list:
+            raise ValueError("Non-JSON value")
+
+        key = id(item)
+        if key in active or depth >= _MAX_DEPTH or len(item) > _MAX_NODES - visits:
+            raise ValueError("Invalid JSON structure")
+        if key in memo:
+            if depth + memo[key][0] > _MAX_DEPTH:
+                raise ValueError("JSON nesting limit exceeded")
+            return memo[key]
+
+        active.add(key)
+        height = nodes = 1
+        size = 2 + max(0, len(item) - 1)  # delimiters and commas
+        for entry in item:
+            if type(item) is dict:
+                if type(entry) is not str:
+                    raise ValueError("Non-string key")
+                size += string_size(entry) + 1  # colon
+                child = item[entry]
+            else:
+                child = entry
+            child_height, child_nodes, child_size = measure(child, depth + 1)
+            height = max(height, 1 + child_height)
+            nodes += child_nodes
+            if nodes > _MAX_NODES:
+                raise ValueError("JSON work limit exceeded")
+            size += child_size
+        active.remove(key)
+        memo[key] = height, nodes, size
+        return memo[key]
+
+    try:
+        _, _, size = measure(value, 0)
+    except Problem:
+        raise
+    except (ValueError, RecursionError) as exc:
+        raise Problem(
+            error_code, f"Expected finite JSON for {label} with at most {_MAX_DEPTH} levels."
+        ) from exc
+    if size > limit:
+        raise oversized()
 
 
 def _clone_json_object(
@@ -325,17 +438,11 @@ def _clone_json_object(
 ) -> dict[str, Any]:
     if type(value) is not dict:
         raise Problem(error_code, f"Expected a JSON object for {label}.")
-    _validate_json_structure(value, label, error_code=error_code)
+    _validate_json_structure(value, label, error_code=error_code, max_bytes=max_bytes)
     try:
         encoded = json.dumps(value, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
-        raw_bytes = encoded.encode("utf-8")
-    except (TypeError, ValueError, RecursionError) as exc:
-        raise Problem(error_code, f"Expected finite JSON data for {label}.") from exc
-    if max_bytes is not None and len(raw_bytes) > max_bytes:
-        raise Problem("too_large", "Supply a JSON input object up to 1 MiB.", ["input"])
-    try:
         cloned = json.loads(encoded)
-    except (ValueError, RecursionError) as exc:
+    except (TypeError, ValueError, RecursionError) as exc:
         raise Problem(error_code, f"Expected finite JSON data for {label}.") from exc
     if type(cloned) is not dict:
         raise Problem(error_code, f"Expected a JSON object for {label}.")
@@ -355,8 +462,10 @@ def _load_input(path: Path) -> dict[str, Any]:
     if len(raw) > MAX_INPUT_BYTES:
         raise Problem("too_large", "Supply a JSON input file up to 1 MiB.", ["input"])
     try:
+        text = raw.decode("utf-8")
+        _check_file_depth(text)
         parsed = json.loads(
-            raw.decode("utf-8"),
+            text,
             object_pairs_hook=_unique_object,
             parse_constant=_finite,
             parse_float=_finite,

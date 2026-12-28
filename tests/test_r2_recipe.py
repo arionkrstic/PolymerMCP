@@ -1,0 +1,179 @@
+"""Synthetic checks for the finite, approved feed review."""
+
+import json
+import math
+
+import pytest
+
+from polymermcp import kinetics
+from polymermcp.domain import Problem
+from polymermcp.target import target_feed
+from polymermcp.target_window import rank_feeds
+
+
+def test_ideal_analytic_grid_and_inclusive_window() -> None:
+    # Equal unit ratios give F_cumulative = f0 at every conversion.
+    feeds = [0.75, 0.375, 0.5]
+    draws = [[1, 1]] * 100
+    result = rank_feeds(feeds, 0.83, 0.5, 0.125, draws)
+    assert result == rank_feeds([0.5, 0.375, 0.75, 0.5], 0.83, 0.5, 0.125, draws)
+    assert feeds == [0.75, 0.375, 0.5]
+    rows = result["ranked"]
+    assert [r["f0"] for r in rows] == [0.5, 0.375, 0.75]
+    assert [r["fraction_in_tolerance"] for r in rows] == [1, 1, 0]
+    for row in rows:
+        expected = abs(row["f0"] - 0.5)
+        assert row["mean_abs_deviation"] == row["max_abs_deviation"] == expected
+    assert result["draw_count"] == 100 and result["distinct_draw_count"] == 1
+    assert "collapsed_draws" in result["abstentions"]
+    assert result["review_feed"] is None
+    json.dumps(result, allow_nan=False)
+
+
+def test_documented_example_retains_paired_draws_and_multiplicity() -> None:
+    # At f0=0.5, X=5/8 and (2, 1/2), half of M2 and a quarter of M1
+    # remain (relative to initial amounts). Thus F_cum=0.6, not F_inst=0.5.
+    draws = [[2, 0.5], [0.5, 2], [2, 0.5]]
+    feeds = [0.25, 0.5, 0.75]
+    result = rank_feeds(feeds, 0.625, 0.6, 0.01, draws)
+    assert result == rank_feeds(feeds, 0.625, 0.6, 0.01, draws[1:] + draws[:1])
+    row = result["ranked"][0]
+    assert row["f0"] == 0.5
+    assert row["valid_draws"] == 3 and row["in_tolerance"] == 2
+    assert row["fraction_in_tolerance"] == 2 / 3
+    assert row["mean_abs_deviation"] == pytest.approx(0.2 / 3, abs=1e-12)
+    assert row["max_abs_deviation"] == pytest.approx(0.2, abs=1e-12)
+    assert result["abstentions"] == ["few_bootstrap_draws"]
+    assert result["review_feed"] is None
+
+
+def test_relabel_components_preserves_review_and_alternatives() -> None:
+    feeds = [0.15, 0.3, 0.5, 0.72]
+    draws = [[2 - i / 1000, 0.5 + i / 2000] for i in range(100)]
+    left = rank_feeds(feeds, 0.4, 5 / 12, 0.04, draws)
+    right = rank_feeds([1 - f for f in feeds], 0.4, 7 / 12, 0.04, [[b, a] for a, b in draws])
+    assert left["status"] == right["status"] == "review"
+    assert left["review_feed"] == 0.3 and right["review_feed"] == 0.7
+    for a, b in zip(left["ranked"], right["ranked"], strict=True):
+        assert 1 - a["f0"] == b["f0"]
+        assert a["fraction_in_tolerance"] == b["fraction_in_tolerance"]
+        assert a["mean_abs_deviation"] == pytest.approx(b["mean_abs_deviation"], abs=1e-12)
+
+
+def test_dense_grid_agrees_with_continuous_inverse_without_inventing_feeds() -> None:
+    feeds = [i / 1000 for i in range(1, 1000)]
+    exact = target_feed(0.43, 0.55, 1.8, 0.4)["f0"]
+    result = rank_feeds(feeds, 0.55, 0.43, 0.01, [[1.8, 0.4]])
+    assert sorted(r["f0"] for r in result["ranked"]) == feeds
+    assert abs(result["ranked"][0]["f0"] - exact) <= 0.001
+    outside = rank_feeds([0.7, 0.8], 0.55, 0.43, 0.01, [[1.8, 0.4]])
+    assert outside["review_feed"] is None
+    assert "no_complete_match" in outside["abstentions"]
+
+
+def test_partial_exhaustion_never_promotes_survivors() -> None:
+    # Strict alternation exhausts the smaller inventory at X=2*min(f0,1-f0).
+    draws = [[0, 0], [1, 1]] * 50
+    result = rank_feeds([0.125, 0.5], 0.5, 0.125, 0.01, draws)
+    complete, partial = result["ranked"]
+    assert complete["f0"] == 0.5 and complete["failed_draws"] == 0
+    assert partial["valid_draws"] == partial["failed_draws"] == 50
+    assert partial["failures"] == {"exhausted": 50}
+    assert partial["in_tolerance"] == 50
+    assert partial["fraction_in_tolerance"] is None
+    assert partial["fraction_bounds"] == [0.5, 1.0]
+    assert result["review_feed"] is None
+    assert result["status"] == "abstain"
+    assert "no_complete_match" in result["abstentions"]
+
+
+@pytest.mark.parametrize("draws", [[], [[0, 0]]])
+def test_absent_or_unusable_draws_are_not_zero_error(draws: list) -> None:
+    result = rank_feeds([0.125], 0.5, 0.5, 0.02, draws)
+    (row,) = result["ranked"]
+    assert row["valid_draws"] == 0
+    assert row["failed_draws"] == len(draws)
+    assert row["mean_abs_deviation"] is row["max_abs_deviation"] is None
+    assert row["fraction_in_tolerance"] is None
+    assert row["fraction_bounds"] == ([0.0, 1.0] if draws else None)
+    assert result["review_feed"] is None and result["abstentions"]
+    json.dumps(result, allow_nan=False)
+
+
+def test_ties_and_negligible_spread_do_not_select_a_feed() -> None:
+    draws = [[1, 1], [0, 0]] * 50
+    tied = rank_feeds([0.625, 0.375], 0.4, 0.5, 0.15, draws)
+    assert "tied_feeds" in tied["abstentions"] and tied["review_feed"] is None
+    flat = rank_feeds([0.5], 0.4, 0.5, 0.15, draws)
+    assert "negligible_spread" in flat["abstentions"] and flat["review_feed"] is None
+
+
+def test_hits_precede_mean_error_but_weak_support_prevents_selection() -> None:
+    result = rank_feeds([0.615, 0.5], 0.625, 0.6, 0.01, [[1, 1]] * 90 + [[2, 0.5]] * 10)
+    first, second = result["ranked"]
+    assert first["in_tolerance"] == 10 and second["in_tolerance"] == 0
+    assert first["mean_abs_deviation"] > second["mean_abs_deviation"]
+    assert result["abstentions"] == ["weak_support"] and result["review_feed"] is None
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("feeds", []),
+        ("feeds", [0]),
+        ("feeds", [1.1]),
+        ("feeds", [False]),
+        ("feeds", [math.nan]),
+        ("feeds", "0.4"),
+        ("feeds", [0.4] * 1001),
+        ("target", True),
+        ("target", 1),
+        ("target", 0),
+        ("conversion", 0),
+        ("conversion", 1),
+        ("conversion", math.inf),
+        ("tolerance", 0),
+        ("tolerance", -0.1),
+        ("tolerance", 1),
+        ("tolerance", "0.1"),
+        ("draws", None),
+        ("draws", [[1]]),
+        ("draws", [[1, 2, 3]]),
+        ("draws", [[True, 1]]),
+        ("draws", [[1, -1]]),
+        ("draws", [[1, math.nan]]),
+        ("draws", [[10**500, 1]]),
+        ("draws", [[1, 1]] * 5001),
+    ],
+)
+def test_invalid_input_has_stable_fields(field: str, value: object) -> None:
+    args = {"feeds": [0.4], "conversion": 0.5, "target": 0.4, "tolerance": 0.1, "draws": [[1, 1]]}
+    with pytest.raises(Problem) as exc:
+        rank_feeds(**(args | {field: value}))
+    assert exc.value.detail["code"] == "invalid_input"
+    assert exc.value.detail["fields"] == [field]
+
+
+def test_bound_raw_cross_product_before_deduplication() -> None:
+    with pytest.raises(Problem) as exc:
+        rank_feeds([0.5] * 101, 0.5, 0.5, 0.1, [[1, 1]] * 1000)
+    assert exc.value.detail["fields"] == ["feeds", "draws"]
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -1e-15, 1.01])
+def test_invalid_prediction_is_a_failed_draw(monkeypatch: pytest.MonkeyPatch, bad: float) -> None:
+    monkeypatch.setattr(kinetics, "cumulative_many", lambda *args: [bad])
+    result = rank_feeds([0.25], 0.5, 0.5, 0.1, [[1, 1]])
+    assert result["ranked"][0]["failures"] == {"numerical_failure": 1}
+    assert result["review_feed"] is None
+    json.dumps(result, allow_nan=False)
+
+
+def test_unrelated_solver_problems_propagate(monkeypatch: pytest.MonkeyPatch) -> None:
+    def cancelled(*args: object) -> None:
+        raise Problem("cancelled", "Cancelled")
+
+    monkeypatch.setattr(kinetics, "cumulative_many", cancelled)
+    with pytest.raises(Problem) as exc:
+        rank_feeds([0.5], 0.5, 0.5, 0.1, [[1, 1]])
+    assert exc.value.detail["code"] == "cancelled"

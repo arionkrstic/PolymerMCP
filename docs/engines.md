@@ -10,12 +10,17 @@ Source preview for the CLI and Python. The 0.1.0 release does not include the `e
 | Does PolyKin predict the same composition drift? | `polykin` | Compare residual feed, instantaneous incorporation and cumulative incorporation separately. |
 | Which untested candidate should I consider for a measured objective? | `baybe` | Review one suggestion from your approved grid. It excludes measured and pending candidates. |
 | What connected molecule does this repeat unit produce? | `radonpy` | Inspect a short, methyl-capped chain checked against an independently constructed RDKit graph. |
+| Where do the solvers disagree? | `consensus` | Compare both IUPAC steps with the native solver. Optionally include PolyKin and rank approved measurements. |
+| Which repeat units could these monomers form? | `smipoly` | Review hypothetical vinyl repeats, their precursors and declined inputs with SMiPoly 1.1.2. |
+| What does my local simulation subset cover? | `polyomics` | Check record provenance, temperature range and independent groups without training a model. |
 
-Start with the built-in comparison:
+Start with the built-in comparisons:
 
 ```sh
 uv run --no-sync polymermcp engines --human
 uv run --no-sync polymermcp engines iupac --demo --human
+uv run --no-sync polymermcp engines consensus --demo --human
+uv run --no-sync polymermcp engines polyomics --demo --human
 ```
 
 The catalog checks package versions. A demo runs the actual calculation on synthetic inputs. For your own analysis, print an example, save just the JSON object as a UTF-8 file, edit the values, then pass the file to the same engine:
@@ -25,7 +30,9 @@ uv run --no-sync polymermcp engines iupac --example
 uv run --no-sync polymermcp engines iupac --input comparison.json
 ```
 
-Both comparisons assume a closed binary batch and fixed terminal-model reactivity ratios. Enter fractions, not percentages. Keep the monomer order consistent. Compare at the same conversion and inspect disagreements before interpreting a fit. The `iupac` adapter uses the [V15 numerical routine](../THIRD_PARTY.md#calculation-adapters) at supplied ratios, not the upstream optimizer or a fitted confidence region. Agreement tests numerical consistency, not experimental accuracy.
+Use a UTF-8 JSON object up to 1 MiB with at most 64 nesting levels including the root. The engine result limit is 8 MiB.
+
+The `iupac`, `polykin` and `consensus` comparisons assume a closed binary batch and fixed terminal-model reactivity ratios. Enter fractions, not percentages. Keep the monomer order consistent. Compare at the same conversion and inspect disagreements before interpreting a fit. The `iupac` adapter uses the [V15 numerical routine](../THIRD_PARTY.md#calculation-adapters) at supplied ratios, not the upstream optimizer or a fitted confidence region. Agreement tests numerical consistency, not experimental accuracy.
 
 ### Read the comparison
 
@@ -57,6 +64,8 @@ Supply at least two measured responses in the objective's units. BayBE proposes 
 - [Compare the native solver with IUPAC and optional PolyKin](consensus.md), then review candidate measurements. The [read-only MCP tools](protocol.md) expose only the built-in IUPAC comparison.
 - [Convert binary mass and mole fractions](fractions.md) before comparing observations. Keep [measurement uncertainty at fixed ratios](precision.md) separate from [pointwise bands across paired ratio draws](curves.md).
 - [Generate hypothetical vinyl repeats with SMiPoly](library.md) or [inspect a local PolyOmics subset](subset.md). Simulations are not measured properties.
+- [Review approved feeds for a target composition](recipe.md) using paired ratio draws. A close match can still leave too little evidence to pick a feed.
+- [Audit a glass transition screen](calibration.md) against the training median. Check held-out errors, coverage and abstentions together.
 
 ## Integration roadmap
 
@@ -65,7 +74,7 @@ These are proposed next steps, in priority order. The catalog above lists what r
 1. **Check a saved fit.** Reuse its ordered monomers, conversion basis, observations and weights for both comparisons. Show discrepancies by row and flag unsupported inputs instead of rounding them or changing the model.
 2. **Keep a reproducible record.** Link the original analysis, evidence class, exact engine versions, settings and outputs in the project. Expose the same bounded operations through MCP only after checking local capabilities and replay against the CLI. Keep software installation outside MCP.
 3. **Screen local candidates.** Benchmark [PolyMetriX](https://github.com/lamalab-org/PolyMetriX/blob/main/LICENSE) descriptors against simple baselines on held-out families and sources. Report coverage and abstentions. Keep simulated PolyOmics records separate from measured results.
-4. **Generate candidate structures.** Track precursor IDs and rule versions for [SMiPoly](https://github.com/PEJpOhno/SMiPoly/blob/main/LICENSE) proposals. Compare [PySoftK](https://github.com/alejandrosantanabonilla/pysoftk/blob/main/LICENSE.md) and RadonPy chains only when orientation and end groups match. A generated structure is a hypothesis.
+4. **Generate candidate structures.** Compare [PySoftK](https://github.com/alejandrosantanabonilla/pysoftk/blob/main/LICENSE.md) and RadonPy chains only when orientation and end groups match. A generated structure is a hypothesis.
 5. **Run heavier calculations separately.** Extend the Linux engine check to bounded [LAMMPS](https://github.com/lammps/lammps/blob/develop/LICENSE) jobs and evaluate [Psi4](https://github.com/psi4/psi4/blob/master/COPYING) separately. Leave binaries out of the core. Require convergence, independent packings, size checks and matched experimental references before claiming density accuracy.
 6. **Keep external lookups optional.** Evaluate ChemMCP and AiZynthFinder for monomer metadata and precursor routes. Require explicit permission before sharing structures. A precursor route cannot establish polymerization success.
 
