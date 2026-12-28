@@ -140,6 +140,13 @@ def test_child_failure(monkeypatch, capsys, outcome):
     assert report["status"] == "failed"
     if isinstance(outcome, subprocess.TimeoutExpired):
         assert "timeout" in report["reason"]
+    elif isinstance(outcome, subprocess.CalledProcessError):
+        assert report["engine_exit"] == -1
+    elif outcome.stdout == b"{}":
+        assert report["reason"] == "Unexpected LJ thermodynamics"
+    else:
+        assert report["reason"] == "Invalid engine response"
+    assert "not JSON" not in str(report)
 
 
 def test_linux_uses_only_environment_mpi(tmp_path, monkeypatch):

@@ -17,6 +17,7 @@ from .domain import Identifier, Problem
 
 _IDENTIFIER = TypeAdapter(Identifier)
 _FORMAT = 1
+_NEW = object()  # A stored JSON null is not a request for a fresh recommendation.
 
 
 def _identifier(value: str) -> str:
@@ -69,15 +70,33 @@ class _Replay(Campaign):
         self.issued: dict[int, dict] = {}
         self.rejected: list[str] = []
 
-    def apply(self, revision: int, operation: str, args: dict, saved=None) -> dict | int:
+    def apply(self, revision: int, operation: str, args: dict, saved=_NEW) -> dict | int:
         if operation == "propose":
             preset = args["preset"]
             if preset not in ("random", "maximin", "optimizer"):
                 raise Problem("unavailable", "Expected a built-in campaign preset")
-            if saved is None:
+            if saved is _NEW:
                 proposal = self.ask(preset) | {"journal_id": self.journal_id, "revision": revision}
             else:
-                # Restore the exact reviewed offer, not a new numerical recommendation.
+                # Validate against the pinned, feasible table without rerunning selection.
+                key = saved.get("candidate_id") if isinstance(saved, dict) else None
+                if (
+                    not isinstance(key, str)
+                    or key not in self._space
+                    or key in self.rejected
+                    or key in self._pending
+                    or key in self._completed
+                    or _json(saved.get("values")) != _json(self._space[key].values)
+                    or saved.get("campaign_id") != self._config.campaign_id
+                    or saved.get("journal_id") != self.journal_id
+                    or saved.get("preset") != preset
+                    or type(saved.get("revision")) is not int
+                    or saved["revision"] != revision
+                    or type(saved.get("version")) is not int
+                    or saved["version"] != self._version
+                    or saved.get("review_only") is not True
+                ):
+                    raise Problem("corrupt", "Invalid saved campaign proposal")
                 proposal = saved
                 self._offers[preset] = {
                     k: v for k, v in saved.items() if k not in ("journal_id", "revision")
@@ -85,6 +104,8 @@ class _Replay(Campaign):
             self.issued[revision] = proposal
             return proposal
 
+        if saved is not _NEW and (type(saved) is not int or saved != revision):
+            raise Problem("corrupt", "Journal receipt does not match its revision")
         _identifier(args["reviewer"])
         if operation in ("pending", "reject"):
             proposal = args["proposal"]
@@ -268,7 +289,8 @@ class CampaignJournal:
             return self._load(db)[1]
 
     def _submit(self, operation: str, expected_revision: int, request_id: str, **args):
-        _identifier(request_id)
+        # Use the same plain text for lookup, checksum and SQLite parameter binding.
+        request_id = _identifier(request_id)
         if type(expected_revision) is not int or expected_revision < 0:
             raise Problem("invalid_input", "Expected a nonnegative integer revision")
         request = _json(args)

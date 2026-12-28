@@ -1,5 +1,7 @@
 # Local Tg screening
 
+For an authorized, locally converted [PolyOmics](https://huggingface.co/datasets/yhayashi1986/PolyOmics) subset, `polymermcp.polyomics.read_subset(raw, revision=revision, sha256=digest)` checks UTF-8 JSON bytes against an independent file digest and fixed revision. Preserve the dataset attribution and individual source manifests. Each source must be simulated. The [interchange definition](../src/polymermcp/polyomics.py) separates ordered composition records from single-repeat training rows. This is not a reader for arbitrary upstream files. Tests use synthetic records only. No dataset is downloaded or redistributed.
+
 ```python
 from polymermcp import screen
 

@@ -185,14 +185,16 @@ class Queue:
         with self._db(write=True) as db:
             # A running handler still occupies the slot until it exits or loses its lease.
             row = db.execute(
-                "SELECT state FROM jobs WHERE job_id=?", (_identifier(job_id),)
+                "SELECT state,lease_until FROM jobs WHERE job_id=?", (_identifier(job_id),)
             ).fetchone()
             if not row:
                 raise Problem("job_not_found", "Unknown job")
-            if row["state"] == "queued":
+            if row["state"] == "queued" or (
+                row["state"] == "running" and row["lease_until"] <= _now()
+            ):
                 db.execute(
-                    "UPDATE jobs SET state='cancelled',cancel_requested=1,error=NULL "
-                    "WHERE job_id=?",
+                    "UPDATE jobs SET state='cancelled',cancel_requested=1,"
+                    "lease_until=NULL,error=NULL,result=NULL WHERE job_id=?",
                     (job_id,),
                 )
             elif row["state"] == "running":
@@ -214,6 +216,9 @@ class Queue:
         if row["cancel_requested"]:
             state, result = "cancelled", None
         elif failure is None:
+            if result is None:
+                # Interrupted or never dispatched: leave recovery to lease expiry.
+                return
             state = "succeeded"
         else:
             try:
@@ -262,24 +267,30 @@ class Queue:
         if job is None:
             return False
         control = JobControl(self, job)
-        stop = Event()
-        heartbeat = Thread(target=control._heartbeat, args=(stop,), daemon=True)
-        heartbeat.start()
+        heartbeat = Thread(target=control._heartbeat, daemon=True)
         result, failure = None, None
         try:
+            heartbeat.start()
             if not control():
-                result = _object(handler(job["kind"], json.loads(job["payload"]), control))
-        except Problem as exc:
-            failure = exc
-        except Exception:  # noqa: BLE001 - isolate arbitrary handler failures at this boundary.
-            # Do not persist tracebacks, paths or unexpected exception messages.
-            failure = Problem("handler_error", "Job handler failed")
+                try:
+                    result = _object(handler(job["kind"], json.loads(job["payload"]), control))
+                except Problem as exc:
+                    failure = exc
+                except Exception:  # noqa: BLE001 - never persist unexpected handler details.
+                    failure = Problem("handler_error", "Job handler failed")
         finally:
-            stop.set()
-            heartbeat.join()
+            # Thread.start itself can be interrupted after launching the thread.
+            control._stop.set()
+            if heartbeat.is_alive():
+                heartbeat.join()
+            # Honor committed cancellation even when an interrupt propagates.
+            self._finish(control, result, failure)
+        return True
+
+    def _finish(self, control: "JobControl", result: str | None, failure: Problem | None) -> None:
         with self._worker_db(write=True) as db:
             if db is None:
-                return True
+                return
             now = _now()
             current = db.execute(
                 f"SELECT job_id,attempt,cancel_requested FROM jobs WHERE {_LIVE}",
@@ -287,7 +298,6 @@ class Queue:
             ).fetchone()
             if current:
                 self._settle(db, current, now, result, failure)
-        return True
 
 
 class JobControl:
@@ -295,10 +305,13 @@ class JobControl:
 
     def __init__(self, queue: Queue, job: sqlite3.Row):
         self._queue = queue
+        self._stop = Event()
         self._fence = job["job_id"], job["attempt"]
         self.checkpoint = json.loads(job["checkpoint"]) if job["checkpoint"] else None
 
     def __call__(self) -> bool:
+        if self._stop.is_set():
+            return True
         with self._queue._worker_db() as db:
             if db is None:
                 return True
@@ -313,7 +326,7 @@ class JobControl:
             raise Problem("invalid_progress", "Progress must be a fraction from zero to one")
         data = None if checkpoint is None else _object(checkpoint)
         with self._queue._worker_db(write=True) as db:
-            if db is None:
+            if db is None or self._stop.is_set():
                 return False
             updated = db.execute(
                 "UPDATE jobs SET progress=?,checkpoint=coalesce(?,checkpoint) "
@@ -322,11 +335,11 @@ class JobControl:
             )
             return updated.rowcount == 1
 
-    def _heartbeat(self, stop: Event) -> None:
-        while not stop.wait(_HEARTBEAT_SECONDS):
+    def _heartbeat(self) -> None:
+        while not self._stop.wait(_HEARTBEAT_SECONDS):
             try:
                 with self._queue._worker_db(write=True) as db:
-                    if db is None:
+                    if db is None or self._stop.is_set():
                         return
                     now = _now()
                     updated = db.execute(

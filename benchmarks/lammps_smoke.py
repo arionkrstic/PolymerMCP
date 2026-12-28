@@ -124,8 +124,18 @@ def main():
         report = _measure()
     except subprocess.TimeoutExpired:
         report = {"status": "failed", "reason": "LAMMPS smoke timeout"}
-    except (OSError, subprocess.CalledProcessError, ValueError, OverflowError):
-        report = {"status": "failed", "reason": "Engine failure or invalid thermodynamics"}
+    except subprocess.CalledProcessError as exc:
+        report = {
+            "status": "failed",
+            "reason": "Engine process failed",
+            "engine_exit": exc.returncode,
+        }
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        report = {"status": "failed", "reason": "Invalid engine response"}
+    except (ValueError, OverflowError):
+        report = {"status": "failed", "reason": "Unexpected LJ thermodynamics"}
+    except OSError:
+        report = {"status": "failed", "reason": "Could not start or clean up engine"}
     print(json.dumps({"benchmark": "lammps_lj_smoke", **report}, allow_nan=False))
     return 0 if report["status"] == "ok" else 1
 

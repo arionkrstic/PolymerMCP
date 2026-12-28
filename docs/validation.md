@@ -2,6 +2,12 @@
 
 These are software checks, analytical references and synthetic benchmarks only. No prospective or measured batch, device, equilibrium density or polymer property has been validated. Replicate these checks from the locked [development environment](../CONTRIBUTING.md). Use one thread for BLAS, OpenMP and MKL when comparing timings. Times are individual observations, not throughput guarantees.
 
+### Independent component balance
+
+Run `python benchmarks/ratio_oracle.py` with this checkout's `src` on `PYTHONPATH`. This synthetic comparison integrates both component inventories with DOP853 and refits with Nelder–Mead. It exercises both label orders and uniform and inverse-variance objectives, including a near-boundary ratio. On Windows with Python 3.12, NumPy 2.5.5 and SciPy 1.18.1, 114 forward points and 12 fits gave maximum absolute cumulative error 1.73e-10 and maximum absolute objective difference 2.63e-10 (rounded up). No failed comparisons. This is a separate numerical check, not a replacement for the IUPAC comparison.
+
+For data from multiple feeds, `polymermcp.validation_batches.evaluate_batches` holds out entire feed levels and reports model and feed-only errors on paired predictions. Inspect failed folds and denominators before comparing means. Mean interval inclusion is distinct from prediction coverage; the latter requires an explicit Gaussian measurement-error assumption, declared standard uncertainties and at least 100 usable draws.
+
 ### Composition and inference
 
 `holdout` excludes whole groups. For interval coverage, a bootstrap draw must predict every held-out point. Coverage is withheld when any draw fails, fewer than two are available, or any interval is no wider than 1e-12 mole fraction. Estimates with fewer than 100 accepted draws or fewer than half the requested count carry a warning. These are pointwise intervals for the mean composition, not prediction intervals for a future observation.

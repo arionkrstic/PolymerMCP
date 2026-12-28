@@ -290,9 +290,17 @@ def train(rows: list[dict], seed: int = 1) -> Model:
         "rdkit": rdBase.rdkitVersion,
         "pydantic": pydantic.__version__,
     }
-    mean, scale = xt.mean(axis=0), xt.std(axis=0)
+    # A mean between adjacent floats can round to one endpoint. Center in training
+    # offsets so both the population scale and ridge's unpenalized intercept are correct.
+    shifted = xt - domain.low
+    offset, scale = shifted.mean(axis=0), shifted.std(axis=0)
+    mean = domain.low + offset
     scale[domain.low == domain.high] = 1.0
-    z = (x - mean) / scale
+
+    def transform(values: np.ndarray) -> np.ndarray:
+        return ((values - domain.low) - offset) / scale
+
+    z = transform(x)
     predictors = _fit(z[fit], y[fit], seed, versions)
     baselines = {name: {"tune": _metrics(fn(z[tune]) - y[tune])} for name, fn in predictors.items()}
     selected = min(baselines, key=lambda name: baselines[name]["tune"]["mae_K"])
@@ -339,7 +347,7 @@ def train(rows: list[dict], seed: int = 1) -> Model:
             "mean_width_K": width,
         },
     }
-    return Model(report, domain, lambda a: point((a - mean) / scale), radius)
+    return Model(report, domain, lambda a: point(transform(a)), radius)
 
 
 _ID = TypeAdapter(Identifier)

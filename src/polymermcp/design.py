@@ -1,12 +1,14 @@
 """Local Fisher design and a separate, review-only finite campaign."""
 
 import json
+import random
 from collections.abc import Callable
 from copy import deepcopy
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from fractions import Fraction as Rational
 from functools import cached_property
 from importlib.metadata import PackageNotFoundError, version
+from inspect import signature
 from math import lcm
 from threading import Lock
 from typing import Annotated, Literal
@@ -266,17 +268,27 @@ def presets() -> dict[str, dict]:
     return result
 
 
-def _baybe(pool, observed, response):
-    """Use the discrete recommender directly, restricting its domain to the free table."""
-    try:
-        import pandas as pd
+# Python, NumPy and Torch use process-wide default generators. Serialize our
+# calls across campaigns; unrelated threads using those generators aren't isolated.
+_BAYBE_LOCK = Lock()
+
+
+def _baybe_recommend(pool, observed, response, seed):
+    """Lazy CPU backend. Never construct the Cartesian product of approved levels."""
+    import pandas as pd
+    import torch
+
+    with torch.random.fork_rng(devices=[]):
         from baybe.objectives import SingleTargetObjective
         from baybe.parameters import NumericalDiscreteParameter
         from baybe.recommenders import BotorchRecommender
         from baybe.searchspace import SearchSpace
         from baybe.targets import NumericalTarget
 
-        columns = [f"p{i}" for i in range(pool.shape[1])]
+        random.seed(seed)
+        np.random.seed(seed)
+        torch.default_generator.manual_seed(seed)
+        columns = [f"p{i}" for i in range(len(pool[0]))]
         table = pd.DataFrame(pool, columns=columns)
         measurements = pd.DataFrame(observed, columns=columns).assign(score=response)
         parameters = [
@@ -286,15 +298,35 @@ def _baybe(pool, observed, response):
             for k in columns
         ]
         space = SearchSpace.from_dataframe(table, parameters=parameters)
-        objective = SingleTargetObjective(target=NumericalTarget(name="score", mode="MAX"))
+        # Older targets require a mode; newer numerical targets maximize by default.
+        options = {"mode": "MAX"} if "mode" in signature(NumericalTarget).parameters else {}
+        objective = SingleTargetObjective(target=NumericalTarget(name="score", **options))
         proposed = BotorchRecommender().recommend(
             batch_size=1, searchspace=space, objective=objective, measurements=measurements
         )
-        matches = np.flatnonzero((pool == proposed[columns].iloc[0].to_numpy()).all(axis=1))
-        if len(matches) != 1:
+        if not isinstance(proposed, pd.DataFrame) or proposed.shape != (1, len(columns)):
+            raise ValueError("Expected one BayBE recommendation with exactly the parameters")
+        if not proposed.columns.is_unique:
+            raise ValueError("Duplicate BayBE parameter")
+        return list(proposed[columns].itertuples(index=False, name=None))
+
+
+def _baybe(pool, observed, response, seed):
+    """Require one exact match against immutable, unnormalized approved coordinates."""
+    try:
+        with _BAYBE_LOCK:
+            py_state, np_state = random.getstate(), np.random.get_state()
+            try:
+                rows = _baybe_recommend(pool, observed, response, seed)
+            finally:
+                random.setstate(py_state)
+                np.random.set_state(np_state)
+        (row,) = rows
+        if any(type(v) not in (int, float) for v in row) or pool.count(row) != 1:
             raise ValueError("Recommendation outside the eligible table")
-        return int(matches[0])
-    except (ImportError, AttributeError, TypeError, ValueError, RuntimeError, KeyError) as exc:
+        return pool.index(row)
+    except Exception as exc:
+        # Optional native imports and backend-specific errors must fail closed.
         raise Problem("unavailable", "BayBE backend or discrete configuration unsupported") from exc
 
 
@@ -420,12 +452,27 @@ class Campaign:
                 )
 
             return max(free, key=distance)
-        pool = self._matrix(free)
         response = np.array([m["value"] for m in self._completed.values()])
         if self._config.direction == "minimize":
             response = -response
-        choose = _baybe if preset == "baybe" else _optimizer
-        return free[choose(pool, self._matrix(self._completed), response)]
+        if preset == "baybe":
+            # A dimension fixed across the pool and measurements is not a valid
+            # discrete parameter. Keep original units: normalizing by the configured
+            # range can collapse distinct rounded points to the same float.
+            active = [*free, *self._completed]
+            keys = [
+                k
+                for k in self._config.parameters
+                if len({self._space[i].values[k] for i in active}) > 1
+            ]
+
+            def points(ids):
+                return tuple(tuple(self._space[i].values[k] for k in keys) for i in ids)
+
+            sequence = np.random.SeedSequence(self._config.seed, spawn_key=(self._version,))
+            seed = int(sequence.generate_state(1)[0])
+            return free[_baybe(points(free), points(self._completed), response, seed)]
+        return free[_optimizer(self._matrix(free), self._matrix(self._completed), response)]
 
     def ask(self, preset: str = "maximin") -> dict:
         """Review only. No reservation, measurement or execution."""

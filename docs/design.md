@@ -108,8 +108,7 @@ The built-ins use a local seeded permutation of sorted IDs for initialization an
 | baybe | Optional lazy BayBE discrete BoTorch recommender over the free table; needs two completed results. Uses signed responses to maximize. |
 
 BayBE is not bundled. Distribution presence is not validation of compatibility,
-reproducibility or a particular search space. Backend randomness is not controlled
-by the built-in seed. Missing/unsupported backends and unknown presets raise
+reproducibility or a particular search space. The BayBE adapter seeds Python, NumPy and CPU Torch from the campaign seed and revision, then restores their generator states. Run in a dedicated process: unrelated threads using global generators aren't isolated. Pin dependency versions when comparing replays. Missing/unsupported backends and unknown presets raise
 `unavailable`; no substitution or nearest-point rounding of backend output.
 
 ## Synthetic replay
@@ -122,6 +121,12 @@ and 20 equal-cost evaluations per seed. The script prints mean and median final
 simple regret (table maximum minus best observed value) and exact optimum hits.
 `run()` returns per-seed IDs and regret trajectories. This checks replay behavior
 on one constructed surface, not performance on physical systems or BayBE.
+
+## Optional BayBE comparison
+
+Keep the optional stack in a separate CPU environment. From the root with `src` on `PYTHONPATH`, use `python benchmarks/baybe_replay.py --quick` for a three-step smoke check or omit `--quick` for 30 paired seeds and 20 observations per arm. The first two observations count toward the budget and use maximin in all arms. The BayBE arm calls the discrete BoTorch recommender on the remaining approved points only. A failure stops the run; it never falls back to another algorithm. The JSON includes versions, per-step IDs and simple regret.
+
+Windows smoke environment: CPython 3.12, BayBE 0.16.0 (Apache-2.0), BoTorch 0.19.0, Torch 2.16.0+cpu, pandas 3.1.2, NumPy 2.5.5 and SciPy 1.18.1. These optional packages are installed separately, outside the release lock. See [BayBE](https://github.com/emdgroup/baybe) for its terms and installation prerequisites.
 
 ## Persisting decisions
 
