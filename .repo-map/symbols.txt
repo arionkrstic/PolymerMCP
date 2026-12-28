@@ -52,6 +52,12 @@ benchmarks/licenses.py:133 function _inspect
 benchmarks/licenses.py:163 function inventory
 benchmarks/licenses.py:192 function main
 benchmarks/native.py:14 function measure
+benchmarks/public_upgrade.py:18 function environment
+benchmarks/public_upgrade.py:26 function exercise
+benchmarks/public_upgrade.py:30 function check
+benchmarks/public_upgrade.py:54 function main
+benchmarks/public_upgrade.py:63 function run
+benchmarks/public_upgrade.py:68 function cli
 benchmarks/ratio_oracle.py:33 function component_moles
 benchmarks/ratio_oracle.py:49 function rates
 benchmarks/ratio_oracle.py:73 function sse
@@ -906,6 +912,9 @@ tests/test_presentation.py:67 function test_unresolved_ratios_and_mismatch
 tests/test_presentation.py:77 function test_singular_design
 tests/test_presentation.py:84 function test_long_drift_has_a_bounded_preview
 tests/test_presentation.py:90 function test_unsupported_output_falls_back
+tests/test_public_upgrade.py:8 function test_anonymous
+tests/test_public_upgrade.py:17 function test_checks
+tests/test_public_upgrade.py:23 function cli
 tests/test_ratio_oracle.py:12 function test_component_moles_and_refit_are_independent
 tests/test_ratio_oracle.py:13 function forbidden
 tests/test_ratio_oracle.py:36 function test_component_moles_preserves_tiny_conversion
