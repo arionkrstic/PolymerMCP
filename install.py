@@ -27,7 +27,7 @@ if sys.platform == "darwin" and os.uname().machine == "arm64":
     PLATFORM = "macos-arm64"
 STEM = f"polymermcp-cp312-{PLATFORM}"
 NUMBER = r"(?:0|[1-9][0-9]{0,8})"
-TAG = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}(?:-rc\.{NUMBER})?")
+TAG = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}(?:-(?:alpha|beta|rc)\.{NUMBER})?")
 MAX_BYTES = 1024**3
 RELEASE_HOSTS = {
     "github.com",
@@ -210,7 +210,8 @@ def _fetch(gh, work, tag):
     _verify(gh, bundle, tag)
 
     # release.build_assets emits exactly these two files; never extract arbitrary names.
-    app = work / f"polymermcp-{version.replace('-rc.', 'rc')}-py3-none-any.whl"
+    package = version.replace("-rc.", "rc").replace("-alpha.", "a").replace("-beta.", "b")
+    app = work / f"polymermcp-{package}-py3-none-any.whl"
     with ZipFile(bundle) as archive:
         entries = archive.infolist()
         _require(
@@ -282,7 +283,7 @@ def _install(parent, tag):
             )
             _run([*pip, "check"], work)
         root = parent / "managed"
-        channel = "preview" if "-rc." in tag else "stable"
+        channel = "preview" if "-" in tag else "stable"
         with TemporaryDirectory(dir=parent) as tmp:
             _run(
                 [str(python), "-I", "-B", "-c", BOOTSTRAP, str(root), tag[1:], channel],

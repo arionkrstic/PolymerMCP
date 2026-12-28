@@ -85,7 +85,7 @@ def locked(filename: str) -> str:
 @pytest.fixture
 def candidate(tmp_path, monkeypatch, request):
     version = getattr(request, "param", "1.2.3rc1")
-    tag = "v" + version.replace("rc", "-rc.")
+    tag = "v" + version.replace("rc", "-rc.").replace("a", "-alpha.").replace("b", "-beta.")
     root = tmp_path / "checkout"
     root.mkdir()
     example = "example-1.0-py3-none-any.whl"
@@ -139,7 +139,7 @@ def run(candidate, *, tag=None, commit=SHA):
     )
 
 
-@pytest.mark.parametrize("candidate", ["1.2.3", "1.2.3rc1"], indirect=True)
+@pytest.mark.parametrize("candidate", ["1.2.3", "1.2.3rc1", "1.2.3a3", "1.2.3b2"], indirect=True)
 def test_exact_flat_assets_and_reproducible_checksums(candidate):
     inputs, out, tag = candidate
     originals = {path.name: path.read_bytes() for path in inputs.glob("*/*")}

@@ -92,8 +92,8 @@ install.py:125 function _verify
 install.py:153 function _unique
 install.py:159 function _plan
 install.py:186 function _fetch
-install.py:234 function _install
-install.py:301 function main
+install.py:235 function _install
+install.py:302 function main
 pyproject.toml:-
 src/polymermcp/__init__.py:-
 src/polymermcp/__main__.py:-
@@ -681,26 +681,26 @@ tests/test_ingestion.py:54 function test_campaign
 tests/test_ingestion.py:72 function test_bad_inputs
 tests/test_install.py:25 function release
 tests/test_install.py:37 function publish
-tests/test_install.py:59 class Connection
-tests/test_install.py:60 method __init__
-tests/test_install.py:64 method request
-tests/test_install.py:69 method getresponse
-tests/test_install.py:77 method close
-tests/test_install.py:80 class Response
-tests/test_install.py:81 method __init__
-tests/test_install.py:86 method getheader
-tests/test_install.py:90 method read
-tests/test_install.py:94 function run
-tests/test_install.py:122 function invoke
-tests/test_install.py:127 function test_first_install_contract
-tests/test_install.py:171 function test_reject_tag_before_io
-tests/test_install.py:177 function test_fresh_absolute_online_only
-tests/test_install.py:194 function test_publisher_rejection_stops_before_use
-tests/test_install.py:213 function test_signed_but_ambiguous_or_wrong_version
-tests/test_install.py:239 function test_invalid_authenticated_release_fails_before_wheel_fetch
-tests/test_install.py:261 function test_download_failure_never_starts_python
-tests/test_install.py:271 function test_late_failure_preserves_user_files
-tests/test_install.py:277 function fail
+tests/test_install.py:62 class Connection
+tests/test_install.py:63 method __init__
+tests/test_install.py:67 method request
+tests/test_install.py:72 method getresponse
+tests/test_install.py:80 method close
+tests/test_install.py:83 class Response
+tests/test_install.py:84 method __init__
+tests/test_install.py:89 method getheader
+tests/test_install.py:93 method read
+tests/test_install.py:97 function run
+tests/test_install.py:125 function invoke
+tests/test_install.py:138 function test_first_install_contract
+tests/test_install.py:182 function test_reject_tag_before_io
+tests/test_install.py:188 function test_fresh_absolute_online_only
+tests/test_install.py:205 function test_publisher_rejection_stops_before_use
+tests/test_install.py:224 function test_signed_but_ambiguous_or_wrong_version
+tests/test_install.py:250 function test_invalid_authenticated_release_fails_before_wheel_fetch
+tests/test_install.py:272 function test_download_failure_never_starts_python
+tests/test_install.py:282 function test_late_failure_preserves_user_files
+tests/test_install.py:288 function fail
 tests/test_jobs.py:17 function unexpected
 tests/test_jobs.py:21 function test_round_trip
 tests/test_jobs.py:36 function handle

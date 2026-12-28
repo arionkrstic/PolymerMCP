@@ -104,7 +104,7 @@ def test_deterministic_public_inventory(wheels):
         ("License-Expression: PRIVATE FREE TEXT", "invalid_expression"),
         ("License-Expression: MIT\nLicense-Expression: ISC", "invalid_expression"),
         ("License-File: absent.txt", "missing_declared_file"),
-        ("Classifier: License :: /home/PRIVATE", "invalid_classifier"),
+        ("Classifier: License :: /var/PRIVATE", "invalid_classifier"),
         ("Classifier: License :: MIT\nClassifier: License :: ISC", "multiple_classifiers"),
     ],
 )

@@ -101,6 +101,16 @@ execution; keep environments immutable. This costs a full environment read. Loca
 detect corruption, **not** an attacker who can rewrite the controller, launcher or state.
 Protect those files, the install parent, interpreter and gh with OS permissions.
 
+## Maintainer runbook
+
+1. Review the change on `main`, update the changelog, set the same package version in `pyproject.toml` and `src/polymermcp/__init__.py`, and regenerate `uv.lock`. Commit the three together. A `.dev` build cannot be released.
+2. Require green native checks on that exact commit. The build job creates one pure Python wheel and one source archive. All three runners install that same wheel, collect their own locked dependency pins and license inventories, run outside the checkout, and rehearse switching versions. Check the candidate artifacts and license reports for each platform. Dependencies are downloaded from pinned PyPI URLs, not redistributed in the bundle. Inventory flags require human review; an empty list does not establish clearance.
+3. Confirm the repository rules protect release tags from replacement and deletion and restrict creation to trusted maintainers. Check `main` still points at the reviewed commit. Push a new matching version tag, never move an existing tag. The policy job requires the GitHub protected-ref flag, which alone cannot establish the ruleset contents.
+4. The release workflow repeats native checks, compares all bundles with the same application wheel, and verifies locked wheel identities. A separate job attests the inspected files. Publishing verifies each subject, compares every draft download byte for byte and only then publishes. If it stops, inspect the failed step and any draft. Do not bypass verification, overwrite published assets or reuse a tag for changed code.
+5. Independently verify `install.py` against `provenance.json` using the policy below **before running any downloaded Python**. Check the anonymous first install in a new private directory, run the offline demo, reconnect MCP and replay. Record the tested tag, commit, platform, verification and any failed operations. Keep old projects and controllers intact.
+
+`install.py` requires `--parent` (a new absolute path) and `--tag` (including `v`). It creates `control` and `managed` under that parent. It verifies and installs the controller and then bootstraps the named release again under the managed root. Allow space and bandwidth for both environments. On failure inspect the new directory and retry with a fresh path. This is a maintainer test route until a verified public release is available.
+
 ## Release workflow contract for the integrator
 
 1. Use `.github/workflows/release.yml` **in `arionkrstic/PolymerMCP`**, on GitHub-hosted

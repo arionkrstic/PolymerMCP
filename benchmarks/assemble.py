@@ -23,7 +23,7 @@ from polymermcp.distribution import inspect_distributions
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {"Linux": "linux-x86_64", "macOS": "macos-arm64", "Windows": "win-amd64"}
 NUMBER = updater.NUMBER
-TAG = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}(?:-rc\.{NUMBER})?")
+TAG = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}(?:-(?:alpha|beta|rc)\.{NUMBER})?")
 
 
 def require(ok: object, message: str) -> None:
@@ -32,11 +32,11 @@ def require(ok: object, message: str) -> None:
 
 
 def checkout(tag: str, commit: str) -> dict[str, dict]:
-    require(TAG.fullmatch(tag), "Expected vX.Y.Z or vX.Y.Z-rc.N")
+    require(TAG.fullmatch(tag), "Expected vX.Y.Z with optional alpha, beta or rc serial")
     require(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit), "Expected full commit SHA")
     head = check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=ROOT, text=True, timeout=10)
     require(head.strip() == commit, "Commit does not match checkout HEAD")
-    version = tag[1:].replace("-rc.", "rc")
+    version = str(Version(tag[1:]))
     project = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]
     init = (ROOT / "src/polymermcp/__init__.py").read_text("utf-8")
     versions = re.findall(r'^__version__ = "([^"]+)"$', init, re.MULTILINE)

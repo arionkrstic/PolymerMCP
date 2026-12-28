@@ -36,7 +36,10 @@ def release(tmp_path, monkeypatch):
 
     def publish(version="1.2.3", *, pins=None, app=None, **fields):
         base = f"https://github.com/{REPO}/releases/download/v{version}/"
-        wheel = app or f"polymermcp-{version.replace('-rc.', 'rc')}-py3-none-any.whl"
+        wheel = (
+            app
+            or f"polymermcp-{version.replace('-rc.', 'rc').replace('-alpha.', 'a').replace('-beta.', 'b')}-py3-none-any.whl"
+        )
         buffer = io.BytesIO()
         with ZipFile(buffer, "w") as archive:
             archive.writestr(wheel, b"application")
@@ -123,7 +126,15 @@ def invoke(parent, tag="v1.2.3"):
     return install.main(["--parent", str(parent), "--tag", tag])
 
 
-@pytest.mark.parametrize(("version", "channel"), [("1.2.3", "stable"), ("1.2.3-rc.4", "preview")])
+@pytest.mark.parametrize(
+    ("version", "channel"),
+    [
+        ("1.2.3", "stable"),
+        ("1.2.3-rc.4", "preview"),
+        ("1.2.3-alpha.1", "preview"),
+        ("1.2.3-beta.2", "preview"),
+    ],
+)
 def test_first_install_contract(release, version, channel):
     parent, publish, files, _, events = release
     base = publish(version)
