@@ -27,7 +27,7 @@ For data from multiple feeds, `polymermcp.validation_batches.evaluate_batches` h
 | Maximin | 0.19990 | 0.15822 to 0.24158 |
 | Built-in Gaussian process | 0.01172 | −0.01225 to 0.03569 |
 
-The untruncated t approximation extends below zero even though actual regret cannot be negative. The optimizer did not always find the maximum. BayBE and BoTorch were not evaluated here. `uv run --locked python benchmarks/screen.py` produced 1,000 nine-feature vectors in 0.351 s on the Windows CPU. This does not validate a Tg predictor. No external measurements, databases or checkpoints are distributed.
+The untruncated t approximation extends below zero even though actual regret cannot be negative. The optimizer did not always find the maximum. For the separate [BayBE comparison](design.md#optional-baybe-comparison), all three strategies share the first two observations. Compare results within each benchmark only. `uv run --locked python benchmarks/screen.py` produced 1,000 nine-feature vectors in 0.351 s on the Windows CPU. This does not validate a Tg predictor. No external measurements, databases or checkpoints are distributed.
 
 ### Independent analytic checks
 

@@ -126,7 +126,17 @@ on one constructed surface, not performance on physical systems or BayBE.
 
 Keep the optional stack in a separate CPU environment. From the root with `src` on `PYTHONPATH`, use `python benchmarks/baybe_replay.py --quick` for a three-step smoke check or omit `--quick` for 30 paired seeds and 20 observations per arm. The first two observations count toward the budget and use maximin in all arms. The BayBE arm calls the discrete BoTorch recommender on the remaining approved points only. A failure stops the run; it never falls back to another algorithm. The JSON includes versions, per-step IDs and simple regret.
 
-Windows smoke environment: CPython 3.12, BayBE 0.16.0 (Apache-2.0), BoTorch 0.19.0, Torch 2.16.0+cpu, pandas 3.1.2, NumPy 2.5.5 and SciPy 1.18.1. These optional packages are installed separately, outside the release lock. See [BayBE](https://github.com/emdgroup/baybe) for its terms and installation prerequisites.
+On the 121-point synthetic grid, all 30 paired seeds (0–29) completed with 20 distinct approved settings per arm and no feasibility failures. Final regret is the score missed relative to the known maximum. Lower is better. SD is the sample standard deviation across seeds, not a confidence interval.
+
+| Strategy after initialization | Mean regret | SD | Median regret | Found maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Random | 0.244 | 0.155 | 0.182 | 5/30 |
+| Maximin | 0.200 | 0.112 | 0.178 | 4/30 |
+| BayBE | 0.129 | 0.166 | 0.000 | 18/30 |
+
+BayBE missed the optimum in 12 runs and had the largest spread. Maximin hit the optimum less often than random despite lower average regret. This comparison describes a single constructed response surface. It cannot tell you which strategy will work best for a polymer system.
+
+Windows benchmark environment: CPython 3.12, BayBE 0.16.0 (Apache-2.0), BoTorch 0.19.0, Torch 2.16.0+cpu, pandas 3.1.2, NumPy 2.5.5 and SciPy 1.18.1. These optional packages are installed separately, outside the release lock. See [BayBE](https://github.com/emdgroup/baybe) for its terms and installation prerequisites.
 
 ## Persisting decisions
 
