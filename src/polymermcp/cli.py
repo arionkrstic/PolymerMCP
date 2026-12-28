@@ -8,7 +8,9 @@ import sys
 import tempfile
 from contextlib import ExitStack
 from itertools import takewhile
+from math import isfinite
 from pathlib import Path
+from typing import TypeGuard
 from uuid import uuid4
 
 from . import __version__
@@ -84,6 +86,13 @@ def parser(parser_class=argparse.ArgumentParser):
     command("doctor", "Check dependencies and a known composition").add_argument(
         "--mcp", action="store_true", help="Test an isolated stdio server with the official client"
     )
+    c = command("engines", "Check dependencies and run examples or JSON inputs")
+    c.epilog = "Use --human for a short list or --json for scripts. No project is needed."
+    c.add_argument("engine", nargs="?", help="Engine name: polykin, baybe, radonpy or iupac")
+    action = c.add_mutually_exclusive_group()
+    action.add_argument("--example", action="store_true", help="Print a raw JSON input example")
+    action.add_argument("--demo", action="store_true", help="Run the synthetic example")
+    action.add_argument("--input", dest="input_file", type=Path, help="Run a UTF-8 JSON input file")
     command("init", "Create a project without replacing existing data")
     c = command("demo", "Run the synthetic workflow in a new project")
     c.add_argument("--offline", action="store_true", required=True)
@@ -256,6 +265,45 @@ def dispatch(project: Path | None, op: str, a: dict):
         from .screening import screen_local
 
         return screen_local(load(a["training"]), load(a["queries"]), seed=a["seed"])
+    if op == "engines":
+        from . import engines
+
+        engine = a["engine"]
+        if engine is None:
+            if a["example"] or a["demo"] or a["input_file"] is not None:
+                raise Problem(
+                    "invalid_input",
+                    "Name an engine before using --example, --demo or --input.",
+                    ["engine"],
+                )
+            return engines.catalog()
+        actions = int(a["example"]) + int(a["demo"]) + int(a["input_file"] is not None)
+        if actions != 1:
+            raise Problem(
+                "invalid_input",
+                "Choose one action: --example, --demo or --input FILE.",
+                ["engine"],
+            )
+        if a["example"]:
+            return engines.example(engine)
+        spec = engines._spec(engine)
+        if a["demo"]:
+            engines._require_dependency(spec)
+            payload = engines.example(engine)
+            return {
+                "engine": engine,
+                "mode": "demo",
+                "evidence": "synthetic",
+                "synthetic": True,
+                "input": payload,
+                "result": engines.run(engine, payload),
+            }
+        payload = engines._load_input(a["input_file"])
+        return {
+            "engine": engine,
+            "mode": "input",
+            "result": engines.run(engine, payload),
+        }
     if op == "doctor":
         from .kinetics import instant
         from .server import schemas
@@ -386,7 +434,249 @@ def dispatch(project: Path | None, op: str, a: dict):
     return data
 
 
+def _format_engines_catalog(data: dict) -> str:
+    lines: list[str] = []
+    for entry in data["engines"].values():
+        status = entry["status"]
+        req = entry["requirement"]
+        installed = entry["installed_version"]
+        if status == "ready":
+            dep = (
+                "built-in (unverified)"
+                if entry["builtin"]
+                else f"version matches {req} (metadata unverified)"
+            )
+        elif status == "adapter_missing":
+            dep = (
+                "adapter missing (built-in)"
+                if entry["builtin"]
+                else f"adapter missing ({req}, metadata unverified)"
+            )
+        elif status == "metadata_error":
+            problems = entry.get("metadata_errors") or [entry["distribution"]]
+            dep = f"metadata problem for {', '.join(problems)} (need {req})"
+        elif status == "missing":
+            dep = f"missing (need {req})"
+        elif status == "wrong_version":
+            dep = f"wrong version (found {entry['distribution']}=={installed}, need {req})"
+        elif status == "conflict":
+            found = ", ".join(
+                f"{item['distribution']}=={item['version']}" for item in entry["conflicts"]
+            )
+            if installed is not None:
+                dep = (
+                    f"conflict (found {entry['distribution']}=={installed} and "
+                    f"conflicting {found}, need {req})"
+                )
+            else:
+                dep = f"conflict (remove {found}, need {req})"
+        else:
+            dep = status
+        lines.append(f"{entry['name']}: {entry['task']}")
+        lines.append(f"  Status: {dep}")
+        next_cmd = entry["next_command"]
+        if next_cmd:
+            lines.append(f"  Next: {next_cmd}")
+        else:
+            lines.append("  Next: unavailable until the adapter is included")
+    return "\n".join(lines)
+
+
+def _is_number(value: object) -> TypeGuard[int | float]:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value)
+
+
+def _fmt_num(value: float) -> str:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return f"{value:.6g}"
+
+
+def _fmt_scalar(value: object) -> str | None:
+    if value is None:
+        return "none"
+    if type(value) is bool:
+        return "true" if value else "false"
+    if _is_number(value):
+        return _fmt_num(value)
+    if isinstance(value, str):
+        return value
+    return None
+
+
+def _fmt_caps(caps: object) -> str | None:
+    if isinstance(caps, str) and caps:
+        return caps
+    if isinstance(caps, list) and caps and all(isinstance(item, str) and item for item in caps):
+        shown = ", ".join(caps[:4])
+        return f"{shown} and {len(caps) - 4} more" if len(caps) > 4 else shown
+    if (
+        isinstance(caps, dict)
+        and caps
+        and all(isinstance(k, str) and isinstance(v, str) and v for k, v in caps.items())
+    ):
+        pairs = [f"{k}: {v}" for k, v in list(caps.items())[:4]]
+        shown = ", ".join(pairs)
+        return f"{shown} and {len(caps) - 4} more" if len(caps) > 4 else shown
+    return None
+
+
+def _summarize_engine_result(engine: object, result: object) -> list[str] | None:
+    if not isinstance(result, dict):
+        return None
+    if engine == "iupac":
+        comparisons = result.get("comparisons")
+        if not isinstance(comparisons, dict) or not comparisons:
+            return None
+        step_lines: list[str] = []
+        for step_key, entry in comparisons.items():
+            if not isinstance(step_key, str) or not step_key or not isinstance(entry, dict):
+                return None
+            step = entry.get("step")
+            if "step" in entry and (not _is_number(step) or step <= 0):
+                return None
+            agrees_fraction = entry.get("agrees_fraction")
+            agrees_sse = entry.get("agrees_sse")
+            diff = entry.get("max_abs_fraction_diff")
+            if type(agrees_fraction) is not bool or type(agrees_sse) is not bool:
+                return None
+            if not _is_number(diff) or diff < 0:
+                return None
+            frac_status = "passed" if agrees_fraction else "failed"
+            sse_status = "passed" if agrees_sse else "failed"
+            step_lines.extend(
+                [
+                    f"Step {step_key}",
+                    f"  Composition: {frac_status} (max diff {_fmt_num(diff)})",
+                    f"  SSE: {sse_status}",
+                ]
+            )
+        return step_lines
+    if engine == "polykin":
+        agrees = result.get("agrees")
+        errors = result.get("max_abs_error")
+        tolerance = result.get("tolerance")
+        if type(agrees) is not bool or not isinstance(errors, dict) or not errors:
+            return None
+        if not _is_number(tolerance) or tolerance < 0:
+            return None
+        items: list[tuple[str, float]] = []
+        for key, val in errors.items():
+            if not isinstance(key, str) or not _is_number(val) or val < 0:
+                return None
+            items.append((key, float(val)))
+        items.sort(key=lambda pair: (-pair[1], pair[0]))
+        status = "agreed" if agrees else "disagreed"
+        lines = [
+            f"Agreement: {status} (tolerance {_fmt_num(tolerance)}).",
+            "Max abs error:",
+        ]
+        for key, val in items[:5]:
+            note = " (above tolerance)" if val > tolerance else ""
+            lines.append(f"  {key}: {_fmt_num(val)}{note}")
+        if len(items) > 5:
+            lines.append(f"  and {len(items) - 5} more.")
+        return lines
+    if engine == "baybe":
+        if "cost" not in result or "cost_unit" not in result:
+            return None
+        candidate_id = result.get("candidate_id")
+        values = result.get("values")
+        units = result.get("units")
+        cost = result.get("cost")
+        cost_unit = result.get("cost_unit")
+        if result.get("review_only") is not True:
+            return None
+        if not isinstance(candidate_id, str) or not candidate_id:
+            return None
+        if not isinstance(values, dict) or not values:
+            return None
+        if isinstance(units, dict):
+            if not all(
+                isinstance(k, str) and (v is None or isinstance(v, str)) for k, v in units.items()
+            ):
+                return None
+        elif not isinstance(units, str):
+            return None
+        if cost_unit is not None and not isinstance(cost_unit, str):
+            return None
+        if cost is None:
+            cost_line = "Cost: not reported"
+        elif _is_number(cost):
+            cost_suffix = f" {cost_unit}" if cost_unit else ""
+            cost_line = f"Cost: {_fmt_num(cost)}{cost_suffix}"
+        else:
+            return None
+        value_lines: list[str] = []
+        for key, val in values.items():
+            if not isinstance(key, str):
+                return None
+            formatted = _fmt_scalar(val)
+            if formatted is None:
+                return None
+            unit = units.get(key) if isinstance(units, dict) else None
+            suffix = f" {unit}" if unit else ""
+            value_lines.append(f"  {key}: {formatted}{suffix}")
+        lines = [
+            f"Candidate: {candidate_id}",
+            "Review only: yes (human review before running).",
+            "Values:",
+            *value_lines[:6],
+        ]
+        if len(value_lines) > 6:
+            lines.append(f"  and {len(value_lines) - 6} more.")
+        if isinstance(units, str) and units:
+            lines.append(f"Units: {units}")
+        lines.append(cost_line)
+        return lines
+    if engine == "radonpy":
+        smiles = result.get("smiles")
+        formula = result.get("formula")
+        molar_mass = result.get("molar_mass_g_mol")
+        degree = result.get("degree")
+        caps_text = _fmt_caps(result.get("caps"))
+        if not isinstance(smiles, str) or not smiles:
+            return None
+        if not isinstance(formula, str) or not formula:
+            return None
+        if not _is_number(molar_mass) or molar_mass <= 0:
+            return None
+        if type(degree) is not int or degree <= 0:
+            return None
+        if caps_text is None:
+            return None
+        return [
+            "Generated structure only (no MD).",
+            f"Formula: {formula}",
+            f"Molar mass: {_fmt_num(molar_mass)} g/mol",
+            f"Degree: {degree}",
+            f"Caps: {caps_text}",
+            f"SMILES: {smiles}",
+        ]
+    return None
+
+
+def _format_engines_result(data: dict) -> str:
+    mode = data.get("mode")
+    engine = data.get("engine")
+    result = data.get("result")
+    if mode == "demo":
+        header = f"Synthetic demo for {engine} (sample data only)."
+        fallback_header = f"Synthetic demo result for {engine} (sample data only)."
+    else:
+        header = f"Result for {engine}."
+        fallback_header = header
+    summary_lines = _summarize_engine_result(engine, result)
+    if summary_lines is None:
+        return fallback_header + "\n" + json.dumps(result, indent=2, allow_nan=False)
+    return "\n".join([header, *summary_lines, "Run with --json for full details."])
+
+
 def _summary(name: str, data: dict, offset: int = 0) -> str | None:
+    if name == "engines":
+        if data.get("mode") in ("demo", "input"):
+            return _format_engines_result(data)
+        return _format_engines_catalog(data)
     if name == "describe":
         info = data["result"]
         rows = info["rows"]
@@ -538,6 +828,8 @@ def main() -> int:
             print(data["csv"], end="")
         elif not options.json and name == "doctor":
             print(f"PolymerMCP {__version__} is ready. Try polymermcp demo --offline")
+        elif name == "engines" and args.get("example"):
+            print(json.dumps(data, indent=None if options.json else 2, allow_nan=False))
         else:
             summary = None
             if not options.json and (options.human or sys.stdout.isatty()):

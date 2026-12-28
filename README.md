@@ -85,6 +85,7 @@ print(drift(0.2, 2, 0.5, [0.2, 0.5]))
 
 ### Connect or maintain a project
 
+- [Compare results with PolyKin or the IUPAC method, try BayBE or build a short chain with RadonPy](docs/engines.md) in the source preview.
 - [Connect Hermes or another MCP client](docs/server.md) to one explicit project. No API key is needed by the server.
 - [Back up and restore](docs/data.md#back-up-and-restore), [update safely](docs/updater.md) or [troubleshoot installation](docs/setup.md). Store research outside the checkout.
 - [Numerical evidence and limits](docs/validation.md), [kinetics](docs/kinetics.md), [uncertainty](docs/inference.md), [identity](docs/identity.md) and [experimental design](docs/design.md).
