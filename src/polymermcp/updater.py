@@ -12,6 +12,7 @@ import zlib
 from contextlib import contextmanager, suppress
 from functools import wraps
 from http.client import HTTPException
+from itertools import takewhile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -575,22 +576,27 @@ def _managed_state(root):
     return _state(root)
 
 
+def _check_busy(root, current=None):
+    # Only a dedicated switch CLI in current may ignore its own process marker.
+    # Controller recovery has no marker and must not trust an inherited owner.
+    for marker in (root / "busy").iterdir():
+        _require(
+            current is not None
+            and marker.name.startswith("process-")
+            and marker.name == os.getenv("POLYMERMCP_SWITCH_OWNER")
+            and Path(sys.prefix) == current,
+            "An active process or job blocks switching",
+            "busy",
+        )
+
+
 @contextmanager
 def _locked(root, *, switching=False):
     _check_root(root)
     with FileLock(root / "update.lock", timeout=0):
         state = _managed_state(root)
         if switching:
-            # A dedicated updater CLI may switch itself, never a server or another command.
-            current = _environment(root, state["current"])
-            for marker in (root / "busy").iterdir():
-                _require(
-                    marker.name.startswith("process-")
-                    and marker.name == os.getenv("POLYMERMCP_SWITCH_OWNER")
-                    and Path(sys.prefix) == current,
-                    "An active process or job blocks switching",
-                    "busy",
-                )
+            _check_busy(root, _environment(root, state["current"]))
         yield state
 
 
@@ -634,7 +640,7 @@ def active_job():
             marker.unlink()
 
 
-def _switch_command(args):
+def _command(args):
     # cli.main consumes these common options before parsing the subcommand.
     i = 0
     while i < len(args):
@@ -644,14 +650,51 @@ def _switch_command(args):
         elif arg in ("--json", "--human") or arg.startswith("--project="):
             i += 1
         else:
-            return arg in ("update", "rollback")
-    return False
+            return arg
+    return None
+
+
+def _switch_command(args):
+    return _command(args) in ("update", "rollback")
+
+
+def _recover(root, state, args):
+    from .cli import _JsonParser, parser
+
+    # Mirror cli.main's common options, then use the controller's command parser.
+    # Never dispatch arbitrary commands or reacquire the launcher's lock.
+    common = _JsonParser(add_help=False, allow_abbrev=False)
+    common.add_argument("--project", type=Path)
+    output = common.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true")
+    output.add_argument("--human", action="store_true")
+    options, rest = common.parse_known_args(args)
+    command = parser(_JsonParser).parse_args(rest)
+    _require(command.command == "rollback", "Expected rollback", "invalid_input")
+    _check_busy(root)
+    result = _rollback_locked(root, state)
+    print(json.dumps(result, indent=None if options.json else 2))
+    return 0
+
+
+def _launch(root, args):
+    try:
+        return _launch_checked(root, args)
+    except Problem as exc:
+        json_mode = "--json" in takewhile(lambda arg: arg != "--", args)
+        print(json.dumps(exc.detail) if json_mode else str(exc), file=sys.stderr)
+        return 2
 
 
 @_boundary
-def _launch(root, args):
+def _launch_checked(root, args):
     with _locked(root) as state:
-        env = _validated(root, state["current"])
+        try:
+            env = _validated(root, state["current"])
+        except (Problem, OSError):
+            if _command(args) != "rollback":
+                raise
+            return _recover(root, state, args)
         marker = root / "busy" / ("process-" + uuid4().hex)
         child_env = os.environ.copy()
         child_env[ROOT_VAR] = str(root)
@@ -816,12 +859,16 @@ def rollback() -> dict:
     """Switch to the retained, verified previous environment without using the network."""
     root = _root()
     with _locked(root, switching=True) as state:
-        previous = state["previous"]
-        _require(previous is not None, "No previous install", "no_rollback")
-        env = _validated(root, previous)
-        with TemporaryDirectory(dir=root) as tmp:
-            _smoke(env, previous["version"], Path(tmp))
-        _validated(root, previous)
-        state["current"], state["previous"] = previous, state["current"]
-        _commit(root, state)
-        return _result(root, "rolled_back", previous["version"], previous["version"])
+        return _rollback_locked(root, state)
+
+
+def _rollback_locked(root, state):
+    previous = state["previous"]
+    _require(previous is not None, "No previous install", "no_rollback")
+    env = _validated(root, previous)
+    with TemporaryDirectory(dir=root) as tmp:
+        _smoke(env, previous["version"], Path(tmp))
+    _validated(root, previous)
+    state["current"], state["previous"] = previous, state["current"]
+    _commit(root, state)
+    return _result(root, "rolled_back", previous["version"], previous["version"])

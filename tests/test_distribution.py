@@ -57,13 +57,15 @@ polymermcp = "polymermcp.cli:main"
         f"polymermcp/{name}.py": b"# synthetic\n"
         for name in ("__init__", "__main__", "cli", "domain", "distribution")
     }
+    for module in ("updater.py", "release.py"):
+        package["polymermcp/" + module] = Path(dist.__file__).with_name(module).read_bytes()
+    package["polymermcp/data/synthetic.csv"] = files["examples/synthetic.csv"]
     files.update({"src/" + name: body for name, body in package.items()})
     for name, body in files.items():
         (root / name).parent.mkdir(exist_ok=True, parents=True)
         (root / name).write_bytes(body)
     wheel = {
         **package,
-        "polymermcp/data/synthetic.csv": files["examples/synthetic.csv"],
         f"{INFO}/METADATA": METADATA,
         f"{INFO}/WHEEL": b"Wheel-Version: 1.0\nTag: py3-none-any\n",
         f"{INFO}/RECORD": b"synthetic record",
@@ -92,6 +94,9 @@ def build(project, *, link=False):
 
 def test_archive_counts(project):
     # The scanner and its own synthetic test cases also ship in source releases.
+    cache = project[0] / "src/polymermcp/__pycache__"
+    cache.mkdir()
+    (cache / "updater.cpython-312.pyc").write_bytes(b"local cache")
     project[2]["tests/test_distribution.py"] = Path(__file__).read_bytes()
     module = Path(dist.__file__).read_bytes()
     project[2]["src/polymermcp/distribution.py"] = module
@@ -102,6 +107,25 @@ def test_archive_counts(project):
         "wheel_files": len(project[1]),
         "sdist_files": len(project[2]),
     }
+
+
+@pytest.mark.parametrize("index, prefix", [(1, "polymermcp/"), (2, "src/polymermcp/")])
+@pytest.mark.parametrize("module", ["updater.py", "release.py"])
+@pytest.mark.parametrize("change", ["missing", "modified"])
+def test_runtime_module_must_match_checkout(project, index, prefix, module, change):
+    root = build(project)
+    dist.inspect_distributions(root, root / "dist")
+
+    archive = project[index]
+    name = prefix + module
+    if change == "missing":
+        del archive[name]
+    else:
+        archive[name] += b"\nSTALE_BUILD = True\n"
+    build(project)
+    with pytest.raises(Problem) as caught:
+        dist.inspect_distributions(root, root / "dist")
+    assert caught.value.detail["code"] == "code"
 
 
 @pytest.mark.parametrize(
@@ -122,6 +146,10 @@ def test_archive_counts(project):
         (2, "PKG-INFO", METADATA.replace(b"packaging", b"other")),
         (2, "PKG-INFO", METADATA.replace(b"3.13", b"3.14")),
         (2, "PKG-INFO", METADATA + b"Name: other\n"),
+        (1, "polymermcp/plugins/extra.py", b"extra"),
+        (2, "src/polymermcp/plugins/extra.py", b"extra"),
+        (1, "polymermcp/extra.txt", b"extra"),
+        (2, "src/polymermcp/extra.txt", b"extra"),
         (1, "polymermcp/../extra.py", b"extra"),
         (1, "/polymermcp/extra.py", b"extra"),
         (2, "docs/../extra.md", b"extra"),
@@ -233,8 +261,8 @@ def test_command_contract(recorder, capsys):
     report = json.loads(captured.out)
     assert report == {
         "revision": REVISION,
-        "wheel_files": 10,
-        "sdist_files": 13,
+        "wheel_files": 12,
+        "sdist_files": 16,
         "replays": 2,
     }
     assert not captured.err

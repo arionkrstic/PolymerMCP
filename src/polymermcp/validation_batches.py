@@ -1,6 +1,8 @@
 """Leave one initial feed out at a time in a caller-supplied kinetic table."""
 
 from collections import Counter
+from decimal import Decimal
+from itertools import pairwise
 from statistics import fmean
 from typing import Literal
 
@@ -40,12 +42,15 @@ def _levels(rows: list[Observation]) -> dict[float, set[str]]:
     groups: dict[str, float] = {}
     runs: dict[str, tuple[str, float]] = {}
     aliquots: set[tuple[str, float]] = set()
-    previous = level = -1.0
+    previous = Decimal(-1)
+    level = -1.0
     for row in sorted(rows, key=lambda r: r.f0):
-        if row.f0 - previous > 1e-12:
+        # Compare round-trip decimals: binary subtraction can widen an exact tie.
+        feed = Decimal(str(row.f0))
+        if feed - previous > Decimal("1e-12"):
             level = row.f0
             levels[level] = set()
-        previous = row.f0
+        previous = feed
         key = (row.group, row.f0)
         if runs.setdefault(row.run_id, key) != key:
             raise Problem("invalid_input", "Group or initial feed changed within a run")
@@ -57,6 +62,33 @@ def _levels(rows: list[Observation]) -> dict[float, set[str]]:
             raise Problem("invalid_input", "Independent group spans feed levels", ["group"])
         levels[level].add(row.group)
     return levels
+
+
+def _consumption_warnings(rows: list[Observation]) -> list[dict]:
+    ordered = sorted(enumerate(rows, 1), key=lambda item: (item[1].run_id, item[1].X))
+    warnings = []
+    for (i, a), (j, b) in pairwise(ordered):
+        if a.run_id != b.run_id:
+            continue
+        if a.X * a.F > b.X * b.F + 1e-12:
+            component = "M1"
+        elif a.X * (1 - a.F) > b.X * (1 - b.F) + 1e-12:
+            component = "M2"
+        else:
+            continue
+        warnings.append(
+            {
+                "code": "non_monotone_cumulative_consumption",
+                "run_id": a.run_id,
+                "rows": [i, j],
+                "component": component,
+                "message": (
+                    f"Apparent cumulative {component} consumption decreases as X increases. "
+                    "Check aliquot labels, X, cumulative F and measurement uncertainty."
+                ),
+            }
+        )
+    return warnings
 
 
 def _metrics(points: list[dict]) -> dict:
@@ -118,6 +150,21 @@ def _intervals(fold: dict, draws: list, request: _Request) -> None:
             point["prediction_covered"] = 0.025 <= probability <= 0.975
 
 
+def _bootstrap_attempts(fit: dict, train: list[dict], requested: int) -> int | None:
+    # Mirror inference.fit's resampling gate. Even an inconclusive fit can run
+    # the full loop and reject every draw; status alone cannot distinguish this.
+    if not requested or fit["status"] == "nonconverged":
+        return 0
+    if fit["draws"] or fit["status"] == "ok":
+        return requested
+    if len({r["group"] for r in train if 0 < r["f0"] < 1}) < 2:
+        return 0
+    rank = fit["diagnostics"].get("rank")
+    if rank is None:
+        return None
+    return requested if rank == 2 else 0
+
+
 def _fold(request: _Request, level: float, groups: set[str], seed: int) -> dict:
     rows = request.table.rows
     test = [r for r in rows if r.group in groups]
@@ -136,6 +183,7 @@ def _fold(request: _Request, level: float, groups: set[str], seed: int) -> dict:
         "reason": None,
         "warnings": [],
         "points": [],
+        "bootstrap_attempted": 0,
         "bootstrap_accepted": 0,
         "bootstrap_predicted": 0,
         "bootstrap_prediction_failures": 0,
@@ -145,11 +193,17 @@ def _fold(request: _Request, level: float, groups: set[str], seed: int) -> dict:
     if not train:
         fold["reason"] = "no_training_feeds"
         return fold
+    # An interrupted fit may not return enough information to count attempts.
+    fold["bootstrap_attempted"] = None if request.bootstrap else 0
     try:
         fit = inference.fit(
             train, weighting=request.weighting, bootstrap=request.bootstrap, seed=seed
         )
-        fold.update(warnings=fit_warnings(fit), bootstrap_accepted=len(fit["draws"]))
+        fold.update(
+            warnings=fit_warnings(fit),
+            bootstrap_attempted=_bootstrap_attempts(fit, train, request.bootstrap),
+            bootstrap_accepted=len(fit["draws"]),
+        )
         if fit["status"] != "ok":
             fold["reason"] = fit["status"]
             return fold
@@ -198,6 +252,9 @@ def evaluate_batches(
     Each fold excludes all groups at one feed (adjacent gaps <= 1e-12 coalesced).
     Aggregate metrics pool scored aliquots, not folds. Inconclusive folds contribute
     neither model nor baseline errors. Seeds increase in ascending feed order.
+    Consumption warnings cite one-based input rows in increasing conversion order;
+    they do not exclude observations. Unknown bootstrap attempts are counted
+    separately from skipped and rejected draws.
 
     Opt in with measurement_error='independent_normal' only for independent, unbiased
     additive Gaussian F errors with known standard dF. No process variability or
@@ -231,6 +288,9 @@ def evaluate_batches(
         fold["metrics"] = _metrics(fold["points"])
     points = [p for fold in folds for p in fold["points"]]
     failures = Counter(f["reason"] for f in folds if f["status"] != "ok")
+    known = [f for f in folds if f["bootstrap_attempted"] is not None]
+    attempted = sum(f["bootstrap_attempted"] for f in known)
+    accepted = sum(f["bootstrap_accepted"] for f in known)
     return {
         "evidence": request.evidence,
         "experimental_pass": False,
@@ -243,15 +303,18 @@ def evaluate_batches(
         "units": "mole fraction",
         "bootstrap_requested_per_fold": request.bootstrap,
         "min_predictive_draws": _MIN_PREDICTIVE_DRAWS,
+        "warnings": _consumption_warnings(data.rows),
         "counts": {
             "rows": len(data.rows),
             "folds": len(folds),
             "inconclusive_folds": failures.total(),
             "failures_by_reason": dict(failures),
             "unscored_rows": len(data.rows) - len(points),
-            "bootstrap_not_accepted": sum(
-                request.bootstrap - f["bootstrap_accepted"] for f in folds
-            ),
+            "bootstrap_attempted": attempted,
+            "bootstrap_accepted": accepted,
+            "bootstrap_not_accepted": attempted - accepted,
+            "bootstrap_not_attempted": request.bootstrap * len(known) - attempted,
+            "bootstrap_attempts_unknown": request.bootstrap * (len(folds) - len(known)),
             "bootstrap_prediction_failures": sum(f["bootstrap_prediction_failures"] for f in folds),
         },
         "metrics": _metrics(points),

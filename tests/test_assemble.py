@@ -43,12 +43,14 @@ Requires-Dist: example[client]==1.0
         for name in ("__main__", "domain", "cli", "distribution")
     }
     package["polymermcp/__init__.py"] = f'__version__ = "{version}"\n'.encode()
+    package["polymermcp/updater.py"] = Path(updater.__file__).read_bytes()
+    package["polymermcp/synthetic.csv"] = b"a,b\n"
     files = {
         **{"src/" + name: value for name, value in package.items()},
         "pyproject.toml": project.encode(),
         "README.md": b"synthetic",
         "LICENSE": b"Apache-2.0",
-        "examples/synthetic.csv": b"a,b\n",
+        "examples/synthetic.csv": package["polymermcp/synthetic.csv"],
         "schemas/tools.json": b"{}",
         "schemas/starter.json": b"{}",
         "uv.lock": (root / "uv.lock").read_bytes(),
@@ -67,7 +69,6 @@ Requires-Dist: example[client]==1.0
     with ZipFile(wheel, "w") as archive:
         for name, value in package.items():
             archive.writestr(name, value)
-        archive.writestr("polymermcp/synthetic.csv", files["examples/synthetic.csv"])
         archive.writestr(f"{info}/METADATA", metadata)
         archive.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\nTag: py3-none-any\n")
         archive.writestr(f"{info}/RECORD", "record")
@@ -159,6 +160,16 @@ def test_exact_flat_assets_and_reproducible_checksums(candidate):
     assert (other / "SHA256SUMS").read_bytes() == sums.encode()
     assert run(candidate) == 1  # Never replace even a previously verified output.
     assert (out / "release-index.json").read_bytes() == index
+
+
+def test_matching_candidates_with_stale_updater(candidate):
+    inputs, out, tag = candidate
+    assert run((inputs, out.with_name("control"), tag)) == 0
+    # All three bundles, the wheel and the sdist still agree with each other.
+    module = assemble.ROOT / "src/polymermcp/updater.py"
+    module.write_bytes(module.read_bytes() + b"\nNEW_BUILD = True\n")
+    assert run(candidate) == 1
+    assert not out.exists()
 
 
 def test_cross_platform_zip_creator(candidate):

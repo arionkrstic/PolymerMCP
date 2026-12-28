@@ -128,6 +128,28 @@ def _artifact(folder: Path, pattern: str) -> Path:
     return paths[0]
 
 
+def _check_package(root: Path, binary: dict[str, bytes], source: dict[str, bytes]) -> None:
+    package = root / "src/polymermcp"
+    # Ignore interpreter caches only in the checkout, never in the archives.
+    expected = {
+        path.relative_to(package).as_posix(): path
+        for path in package.rglob("*")
+        if "__pycache__" not in path.relative_to(package).parts
+        and path.suffix not in (".pyc", ".pyo")
+        and path.is_file()
+    }
+    required = {"__init__.py", "__main__.py", "cli.py", "distribution.py", "domain.py"}
+    _require(required <= expected.keys(), "code")
+    for archive, prefix in ((binary, "polymermcp/"), (source, "src/polymermcp/")):
+        names = {name.removeprefix(prefix) for name in archive if name.startswith(prefix)}
+        _require(names == expected.keys(), "code")
+    for name, path in expected.items():
+        _require(
+            binary["polymermcp/" + name] == source["src/polymermcp/" + name] == path.read_bytes(),
+            "code",
+        )
+
+
 def inspect_distributions(root: Path, dist: Path) -> dict[str, int]:
     """Validate a matching wheel/sdist pair against this checkout, returning only counts."""
     try:
@@ -167,11 +189,7 @@ def inspect_distributions(root: Path, dist: Path) -> dict[str, int]:
             == "polymermcp.cli:main",
             "entry_point",
         )
-        for module in ("__init__", "__main__", "cli", "distribution", "domain"):
-            name = f"polymermcp/{module}.py"
-            _require(
-                binary[name] == source["src/" + name] == (root / "src" / name).read_bytes(), "code"
-            )
+        _check_package(root, binary, source)
         for name in (
             "pyproject.toml",
             "README.md",
@@ -292,7 +310,9 @@ def _exercise(root: Path, wheel: Path, work: Path) -> int:
     version = str(parse_wheel_filename(wheel.name)[1])
     run("provenance", python, "-I", "-c", _PROBE, venv, version)
     if os.name == "nt":
-        probe = json.loads(run("windows", python, "-I", "-m", "polymermcp.windows", "--workdir", work))
+        probe = json.loads(
+            run("windows", python, "-I", "-m", "polymermcp.windows", "--workdir", work)
+        )
         _require(probe == {"ok": True, "unicode_spaced_entrypoint": True}, "windows")
     _require(query("doctor", cli, "doctor").get("ok") is True, "doctor")
     project, backup, restored = work / "project", work / "backup", work / "restored"

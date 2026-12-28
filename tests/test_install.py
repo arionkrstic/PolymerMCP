@@ -185,6 +185,23 @@ def test_reject_tag_before_io(release, tag):
     assert not parent.exists() and not events
 
 
+def test_redirected_install_output_preserves_unicode_paths(release, monkeypatch):
+    parent, publish, _, _, events = release
+    publish()
+    parent.mkdir()
+    target = parent / "Δ install"
+    buffer = io.BytesIO()
+    stdout = io.TextIOWrapper(buffer, encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", stdout)
+    assert invoke(target) == 0
+    stdout.flush()
+    assert events[-1][5] == str(target / "managed")
+    assert buffer.getvalue().decode("utf-8").splitlines() == [
+        f"Controller: {events[-1][0]}",
+        f"Launcher: {target / 'managed' / 'launcher.py'}",
+    ]
+
+
 def test_fresh_absolute_online_only(release, monkeypatch):
     parent, _, _, _, events = release
     assert invoke("relative") != 0

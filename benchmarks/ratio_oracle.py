@@ -31,10 +31,10 @@ SSE_RTOL = 0.001
 
 
 def component_moles(feed, conversion, r1, r2):
-    """Advance both remaining inventories from one mole, with X_i(t) = t * X_i.
+    """Integrate both consumed inventories in units of each batch's final X.
 
-    The two propagation fluxes share the cross term. Dividing by total flux
-    consumes one mole per unit conversion, independently for each batch.
+    With X_i(t) = t * X_i, the derivatives are the two normalized propagation
+    fluxes. This avoids subtracting nearly equal inventories to recover tiny X.
     """
     if (
         feed.ndim != 1
@@ -47,25 +47,27 @@ def component_moles(feed, conversion, r1, r2):
     initial = np.stack((feed, 1 - feed))
 
     def rates(t, state):
-        a, b = state.reshape(initial.shape)
+        a, b = initial - conversion * state.reshape(initial.shape)
         cross = a * b
         first = r1 * a**2 + cross
         second = r2 * b**2 + cross
-        return (-conversion * np.stack((first, second)) / (first + second)).ravel()
+        return (np.stack((first, second)) / (first + second)).ravel()
 
-    solution = solve_ivp(rates, (0, 1), initial.ravel(), method="DOP853", rtol=2e-12, atol=2e-14)
+    solution = solve_ivp(
+        rates, (0, 1), np.zeros(initial.size), method="DOP853", rtol=2e-12, atol=2e-14
+    )
     if not solution.success:
         raise RuntimeError(solution.message)
-    remaining = solution.y[:, -1].reshape(initial.shape)
-    consumed = initial - remaining
+    fractions = solution.y[:, -1].reshape(initial.shape)
+    remaining = initial - conversion * fractions
     if (
         not np.isfinite(remaining).all()
         or remaining.min() < -1e-11
-        or consumed.min() < -1e-11
-        or not np.allclose(consumed.sum(axis=0), conversion, atol=1e-11, rtol=0)
+        or fractions.min() < -1e-11
+        or not np.allclose(fractions.sum(axis=0), 1, atol=1e-11, rtol=0)
     ):
         raise ArithmeticError("component inventory or conversion imbalance")
-    return consumed[0] / conversion
+    return fractions[0]
 
 
 def sse(observed, predicted, scale):

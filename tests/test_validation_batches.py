@@ -82,6 +82,34 @@ def test_entire_feed_and_roundoff_neighbors_excluded_before_fit(table, monkeypat
     assert all(p["error"] == pytest.approx(-0.01, abs=1e-8) for p in fold["points"])
 
 
+def test_feed_boundary_is_inclusive_transitive_and_not_padded(table):
+    table["rows"].extend(
+        [
+            aliquot("outside", 0.3000000000030001, 0.8),
+            aliquot("chain", 0.300000000002, 0.8),
+            aliquot("edge", 0.300000000001, 0.8),
+        ]
+    )
+    folds = evaluate_batches(table, evidence="synthetic", bootstrap=0)["folds"]
+    assert folds[1]["test_groups"] == ["b", "chain", "edge"]
+    assert folds[2]["test_groups"] == ["outside"]
+
+
+@pytest.mark.parametrize("early, late, component", [(0.60, 0.40, "M1"), (0.40, 0.60, "M2")])
+def test_apparent_consumption_reversal_warns_without_removing_rows(table, early, late, component):
+    # Reverse conversion order and leave other runs interleaved.
+    table["rows"][2].update(X=0.21, F=late)
+    table["rows"][7].update(X=0.20, F=early)
+    report = evaluate_batches(table, evidence="synthetic", bootstrap=0)
+    (warning,) = report["warnings"]
+    assert warning["code"] == "non_monotone_cumulative_consumption"
+    assert warning["component"] == component
+    assert warning["run_id"] == "c" and warning["rows"] == [8, 3]
+    assert "check" in warning["message"].lower()
+    assert [p["F"] for p in report["folds"][2]["points"]] == [late, early]
+    assert all(f["train_rows"] == 8 for f in report["folds"])
+
+
 @pytest.mark.parametrize("change", ["group", "run", "aliquot", "pair", "conditions", "mixed"])
 def test_reject_ambiguous_or_nonhomogeneous_table_before_fitting(table, change, monkeypatch):
     rows = table["rows"]
@@ -120,9 +148,42 @@ def test_explicit_evidence_and_valid_settings(table, options):
 
 def test_single_level_has_no_training_evidence(table):
     table["rows"] = [table["rows"][0], table["rows"][5]]
-    report = evaluate_batches(table, evidence="synthetic", bootstrap=0)
+    report = evaluate_batches(table, evidence="synthetic", bootstrap=20)
     assert report["counts"]["failures_by_reason"] == {"no_training_feeds": 1}
     assert report["counts"]["unscored_rows"] == 2
+    assert report["counts"]["bootstrap_not_accepted"] == 0
+    assert report["counts"]["bootstrap_not_attempted"] == 20
+    assert report["folds"][0]["bootstrap_attempted"] == 0
+
+
+def test_one_mixed_training_group_skips_resampling(table):
+    table["rows"] = [r for r in table["rows"] if r["run_id"] in {"a", "b"}]
+    report = evaluate_batches(table, evidence="synthetic", bootstrap=4)
+    assert report["counts"]["bootstrap_not_attempted"] == 8
+    assert report["counts"]["bootstrap_not_accepted"] == 0
+
+
+@pytest.mark.parametrize("accepted", [0, 1])
+def test_inconclusive_fit_can_have_attempted_draws(table, monkeypatch, accepted):
+    table["rows"] = table["rows"][:3]
+    monkeypatch.setattr(inference, "_bootstrap", lambda *args: [[2.0, 0.5]] * accepted)
+    report = evaluate_batches(table, evidence="synthetic", bootstrap=4)
+    assert report["counts"]["inconclusive_folds"] == 3
+    assert report["counts"]["bootstrap_attempted"] == 12
+    assert report["counts"]["bootstrap_not_accepted"] == 12 - 3 * accepted
+    assert report["counts"]["bootstrap_not_attempted"] == 0
+
+
+def test_fit_error_does_not_invent_bootstrap_outcomes(table, monkeypatch):
+    def fail(*args, **kwargs):
+        raise Problem("numerical_failure", "no fit diagnostics")
+
+    monkeypatch.setattr(inference, "fit", fail)
+    report = evaluate_batches(table, evidence="synthetic", bootstrap=4)
+    assert all(f["bootstrap_attempted"] is None for f in report["folds"])
+    assert report["counts"]["bootstrap_attempts_unknown"] == 20
+    assert report["counts"]["bootstrap_not_accepted"] == 0
+    assert report["counts"]["bootstrap_not_attempted"] == 0
 
 
 def test_inconclusive_training_never_supplies_scores_or_baseline(table):
@@ -146,8 +207,11 @@ def test_one_failed_fit_retains_other_folds_and_paired_denominators(table, monke
         return None if 0.5 not in data[0] else solve(data, check, warm)
 
     monkeypatch.setattr(inference, "_solve", selective)
-    report = evaluate_batches(table, evidence="synthetic", bootstrap=0)
+    monkeypatch.setattr(inference, "_bootstrap", scripted_draws)
+    report = evaluate_batches(table, evidence="synthetic", bootstrap=4)
     assert report["folds"][2]["reason"] == "nonconverged"
+    assert report["counts"]["bootstrap_not_attempted"] == 4
+    assert report["counts"]["bootstrap_not_accepted"] == 0
     assert report["counts"]["inconclusive_folds"] == 1
     assert report["metrics"]["scored_rows"] == 8
     scored = [r for r in table["rows"] if r["f0"] != 0.5]

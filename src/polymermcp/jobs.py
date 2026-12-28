@@ -5,6 +5,7 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from math import fsum, sqrt
+from os import stat_result
 from os.path import samestat
 from pathlib import Path
 from threading import Event, Thread
@@ -85,15 +86,21 @@ _LIVE = "job_id=? AND attempt=? AND state='running' AND lease_until>?"
 class Queue:
     """One durable execution slot per project. Connections are per operation."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, catalog_stat: stat_result | None = None):
         if not root.is_dir():
             raise Problem("invalid_root", "An existing project directory is required")
         catalog = root.resolve() / "catalog.sqlite3"
-        self._path = catalog if catalog.exists() else root.resolve() / "jobs.sqlite"
+        self._path = catalog
+        if catalog_stat is not None:
+            # Fence even the first transaction (including DDL) to the opened Project.
+            self._file_stat = catalog_stat
+        elif not catalog.exists():
+            self._path = catalog.with_name("jobs.sqlite")
         if self._path.is_symlink():
             raise Problem("invalid_root", "The jobs database cannot be a symbolic link")
-        with self._db(write=True, initialize=True) as db:
-            self._file_stat = self._path.lstat()
+        with self._db(write=True, initialize=catalog_stat is None) as db:
+            if catalog_stat is None:
+                self._file_stat = self._path.lstat()
             db.execute(_SCHEMA)
             db.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS one_runner ON jobs(state) WHERE state='running'"
@@ -182,6 +189,10 @@ class Queue:
         return result
 
     def cancel(self, job_id: str) -> None:
+        self._cancel(job_id)
+
+    def _cancel(self, job_id: str) -> bool:
+        """Return whether cancellation freed an expired slot with pending work."""
         with self._db(write=True) as db:
             # A running handler still occupies the slot until it exits or loses its lease.
             row = db.execute(
@@ -197,8 +208,10 @@ class Queue:
                     "lease_until=NULL,error=NULL,result=NULL WHERE job_id=?",
                     (job_id,),
                 )
-            elif row["state"] == "running":
+                return row["state"] == "running" and self._has_queued(db)
+            if row["state"] == "running":
                 db.execute("UPDATE jobs SET cancel_requested=1 WHERE job_id=?", (job_id,))
+            return False
 
     @staticmethod
     def _settle(
@@ -244,14 +257,43 @@ class Queue:
         self._settle(db, row, now, None, failure, expired=True)
         return True
 
+    @staticmethod
+    def _has_queued(db: sqlite3.Connection) -> bool:
+        return db.execute("SELECT 1 FROM jobs WHERE state='queued' LIMIT 1").fetchone() is not None
+
+    @staticmethod
+    def _active(db: sqlite3.Connection) -> sqlite3.Row | None:
+        return db.execute(
+            "SELECT job_id,attempt,cancel_requested,lease_until FROM jobs WHERE state='running'"
+        ).fetchone()
+
+    def _recover_for_poll(self) -> bool | None:
+        """Return None if unchanged; only the poll releasing the slot can request a wake."""
+        with self._db(write=True) as db:
+            active = self._active(db)
+            if active is None or not self._recover_expired(db, active, _now()):
+                return None
+            return self._has_queued(db)
+
+    def _retry_delay(self) -> float | None:
+        """After a missed claim, wait for the slot or the first deferred retry."""
+        with self._worker_db() as db:
+            if db is None:
+                return None
+            deadline = db.execute(
+                "SELECT coalesce((SELECT lease_until FROM jobs WHERE state='running'),"
+                "(SELECT min(ready_at) FROM jobs WHERE state='queued'))"
+            ).fetchone()[0]
+        if deadline is None:
+            return None
+        return min(_LEASE_SECONDS, max(0.0, deadline - _now()))
+
     def _claim(self) -> sqlite3.Row | None:
         with self._worker_db(write=True) as db:
             if db is None:
                 return None
             now = _now()
-            active = db.execute(
-                "SELECT job_id,attempt,cancel_requested,lease_until FROM jobs WHERE state='running'"
-            ).fetchone()
+            active = self._active(db)
             if active and not self._recover_expired(db, active, now):
                 return None
             return db.execute(

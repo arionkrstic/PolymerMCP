@@ -4,7 +4,7 @@ These are software checks, analytical references and synthetic benchmarks only. 
 
 ### Independent component balance
 
-Run `python benchmarks/ratio_oracle.py` with this checkout's `src` on `PYTHONPATH`. This synthetic comparison integrates both component inventories with DOP853 and refits with Nelder–Mead. It exercises both label orders and uniform and inverse-variance objectives, including a near-boundary ratio. On Windows with Python 3.12, NumPy 2.5.5 and SciPy 1.18.1, 114 forward points and 12 fits gave maximum absolute cumulative error 1.73e-10 and maximum absolute objective difference 2.63e-10 (rounded up). No failed comparisons. This is a separate numerical check, not a replacement for the IUPAC comparison.
+Run `python benchmarks/ratio_oracle.py` with this checkout's `src` on `PYTHONPATH`. This synthetic comparison integrates both component inventories with DOP853 and refits with Nelder–Mead. It exercises both label orders and uniform and inverse-variance objectives, including a near-boundary ratio. On Windows with Python 3.12, NumPy 2.5.5 and SciPy 1.18.1, 114 forward points and 12 fits gave maximum absolute cumulative error 3.14e-13 and maximum absolute objective difference 1.71e-10 (rounded up). No failed comparisons. This is a separate numerical check, not a replacement for the IUPAC comparison.
 
 For data from multiple feeds, `polymermcp.validation_batches.evaluate_batches` holds out entire feed levels and reports model and feed-only errors on paired predictions. Inspect failed folds and denominators before comparing means. Mean interval inclusion is distinct from prediction coverage; the latter requires an explicit Gaussian measurement-error assumption, declared standard uncertainties and at least 100 usable draws.
 

@@ -33,6 +33,16 @@ def test_component_moles_and_refit_are_independent(monkeypatch):
     assert objective < 1e-8
 
 
+def test_component_moles_preserves_tiny_conversion():
+    x = np.array([1e-18, 1e-18, 0.25])
+    feed = np.array([0.5, 0.25, 0.75])
+    neutral = bench.component_moles(feed, x, 1, 1)
+    np.testing.assert_allclose(neutral, feed, atol=1e-12, rtol=0)
+    # At equimolar charge the initial fluxes are proportional to 1+r1 and 1+r2.
+    cross = bench.component_moles(feed[:1], x[:1], 2, 0.5)
+    assert cross[0] == pytest.approx(2 / 3, abs=1e-12)
+
+
 def test_component_moles_rejects_zero_conversion_and_unpaired_batches():
     for x in ([0.0], [0.1, 0.2]):
         with pytest.raises(ValueError, match="paired"):

@@ -8,6 +8,7 @@ import sys
 from contextlib import nullcontext
 from importlib.metadata import version
 from pathlib import Path
+from time import sleep
 from uuid import uuid4
 
 from . import __version__
@@ -189,12 +190,21 @@ def calculate(p: Project, payload: dict, cancelled=None) -> dict:
     )
 
 
-def work(root: Path) -> int:
+def work(root: Path, *, wait: bool = True) -> int:
     from .updater import ROOT_VAR, active_job
 
-    p = Project(root)
-    queue = Queue(p.root)
+    with active_job() if os.environ.get(ROOT_VAR) else nullcontext():
+        p = Project(root)
+        try:
+            queue = Queue(p.root, catalog_stat=p._catalog_stat)
+        except Problem as exc:
+            if exc.detail["code"] == "project_changed":
+                return 0
+            raise
+        return _drain(p, queue, wait=wait)
 
+
+def _drain(p: Project, queue: Queue, *, wait: bool) -> int:
     def handle(kind, payload, control):
         if kind != "fit":
             raise Problem("unsupported", "Only fitting jobs are enabled")
@@ -207,9 +217,18 @@ def work(root: Path) -> int:
         return result
 
     count = 0
-    with active_job() if os.environ.get(ROOT_VAR) else nullcontext():
-        while queue.run_one(handle):
-            count += 1
+    while True:
+        if not queue.run_one(handle):
+            # One timed recheck per miss, outside SQLite. A renewed lease belongs
+            # to a live worker; don't follow its heartbeats indefinitely.
+            delay = queue._retry_delay() if wait else None
+            if delay is None:
+                break
+            if delay:
+                sleep(delay)
+            if not queue.run_one(handle):
+                break
+        count += 1
     return count
 
 
@@ -401,7 +420,7 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
         )
     if op == "artifact":
         return result({"text": resource(project, a["artifact_id"])})
-    q = Queue(p.root)
+    q = Queue(p.root, catalog_stat=p._catalog_stat)
     if op == "fit":
         table = required(p, a["table_id"], "table")
         obs = table["data"]
@@ -416,7 +435,7 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
             if background:
                 start(p.root)
             else:
-                work(p.root)
+                work(p.root, wait=False)
         job = q.get(jid)
         warnings = _fit_warnings(job["result"]) if job["state"] == "succeeded" else []
         return result({"job_id": jid, "state": job["state"]}, rid, warnings)
@@ -424,13 +443,20 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
         raise Problem("unsupported", "Unsupported operation")
     jid = a["job_id"]
     job = q.get(jid)
-    params = job["payload"]
-    if job["kind"] != "fit" or "request" not in params:
+    if job["kind"] != "fit" or "request" not in job["payload"]:
         raise Problem("wrong_kind", "Expected a fit job with a recorded request")
+    if background and op == "job" and job["state"] in ("queued", "running"):
+        wake = q._recover_for_poll()
+        if wake is not None:
+            if wake:
+                start(p.root)
+            job = q.get(jid)
+    params = job["payload"]
     rid = params["request"]
     if op == "cancel":
         cancel = p.put("cancel", {"job_id": jid}, parents=[rid], request_id=key)
-        q.cancel(jid)
+        if q._cancel(jid) and background:
+            start(p.root)
         return result({"job_id": jid, "state": q.get(jid)["state"]}, cancel)
     error = job["error"]
     warnings = []
@@ -453,6 +479,11 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
             raise Problem(**error)
         raise Problem(job["state"], "No completed fit yet. Inspect the job.")
     fit = job["result"]
+    if op == "replay":
+        # calculate verifies the pin and source chain before we publish an analysis.
+        rerun = calculate(p, params)
+        if encode(rerun) != encode(fit):
+            return result({"matched": False, "r1": rerun["r1"], "r2": rerun["r2"]}, rid, warnings)
     rid = p.put(
         "analysis",
         {"job_id": jid, "fit": fit, "inputs": params},
@@ -468,14 +499,9 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
         assets = {k: p.stage(v) for k, v in render(manifest).items()}
         report = p.put("report", assets, parents=[rid, *assets.values()], request_id=key)
         return result({"artifacts": assets}, report, warnings)
-    check_pin(params)
     if op == "replay":
-        rerun = calculate(p, params)
-        return result(
-            {"matched": encode(rerun) == encode(fit), "r1": rerun["r1"], "r2": rerun["r2"]},
-            rid,
-            warnings,
-        )
+        return result({"matched": True, "r1": fit["r1"], "r2": fit["r2"]}, rid, warnings)
+    check_pin(params)
     if fit["r1"] is None or fit["r2"] is None:
         raise Problem("inconclusive", "Fit did not identify a solution")
     if op == "predict":

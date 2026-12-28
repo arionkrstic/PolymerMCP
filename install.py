@@ -6,6 +6,7 @@ local folder: python -I install.py --parent ABS --tag vX.Y.Z[-rc.N]
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -296,6 +297,8 @@ def _install(parent, tag):
         with suppress(OSError):
             parent.rmdir()
         raise
+    if isinstance(sys.stdout, io.TextIOWrapper) and not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
     print(f"Controller: {python}\nLauncher: {root / 'launcher.py'}")
 
 
