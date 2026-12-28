@@ -25,6 +25,7 @@ benchmarks/campaigns.py:72 function _estimate
 benchmarks/campaigns.py:83 function run
 benchmarks/design.py:10 function _table
 benchmarks/design.py:24 function run
+benchmarks/feed_basis.py:15 function audit
 benchmarks/inference.py:12 function main
 benchmarks/information.py:10 function main
 benchmarks/lammps_smoke.py:15 function _worker
@@ -47,6 +48,7 @@ docs/architecture.md:-
 docs/data.md:-
 docs/design.md:-
 docs/distribution.md:-
+docs/feed-basis.md:-
 docs/identity.md:-
 docs/inference.md:-
 docs/jobs.md:-
@@ -71,6 +73,7 @@ src/polymermcp/audit.py:18 method __init__
 src/polymermcp/audit.py:23 method _transaction
 src/polymermcp/audit.py:28 method check_links
 src/polymermcp/audit.py:49 function audit_project
+src/polymermcp/balance.py:9 function check_balance
 src/polymermcp/cli.py:20 class _JsonParser
 src/polymermcp/cli.py:21 method error
 src/polymermcp/cli.py:25 function parser
@@ -429,6 +432,9 @@ tests/test_audit.py:140 function test_closed_wal_does_not_acquire_new_sidecars
 tests/test_audit.py:153 function test_uncommitted_damage_is_invisible_then_commit_is_checked
 tests/test_audit.py:163 function test_write_between_verification_and_counts_uses_one_snapshot
 tests/test_audit.py:172 function interleave
+tests/test_balance.py:9 function test_feed_rounding_can_explain_small_residual_but_not_large_one
+tests/test_balance.py:21 function test_intervals_cannot_extend_beyond_physical_bounds
+tests/test_balance.py:29 function test_bad_balance_inputs
 tests/test_campaign_edges.py:12 function test_nonreal_uncertainty_cannot_be_used_as_weight
 tests/test_campaign_edges.py:25 function _campaign
 tests/test_campaign_edges.py:39 function test_reserve_rejects_changed_parameter_key
