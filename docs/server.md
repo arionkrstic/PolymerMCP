@@ -28,6 +28,8 @@ underscores or hyphens. Extension results are objects and may contain additional
 | `poly_sequences` | `f1`, `r1`, `r2` | Estimate ordered sequence fractions and run lengths at fixed feed. |
 | `poly_moments` | `molar_mass`, `mass` | Compute molar mass averages from paired arrays of g/mol and integrated bin masses. |
 | `poly_timecourse` | `minutes`, `conversion`, `target` | Interpolate times from strictly increasing paired observations. |
+| `poly_engines` | none | Discover the built-in comparison without running it. |
+| `poly_engine` | `name`, `payload` | [Compare IUPAC and native predictions](protocol.md) at supplied ratios without saving a run. |
 | `poly_capabilities` | `{}` | Inspect capabilities; package discovery alone does not establish backend readiness. |
 | `poly_stage` | `request_id`, `csv`, `evidence`, `standard` | Send nonempty inline CSV (≤4 MiB UTF-8), `measured`, `synthetic` or `simulated` evidence, and a boolean flag meaning dF is a standard uncertainty. Pass the returned `artifact_id` and `manifest_id` to `poly_ingest` with its format and a new request ID. |
 | `poly_history` | Optional `limit`, `offset` | Page through tables and fits, newest first. Continue at `next_offset` until it is null. |
@@ -43,8 +45,8 @@ underscores or hyphens. Extension results are objects and may contain additional
 
 `poly_information` uses all accepted draws. If (observations + candidates) × (1 + accepted draws) exceeds 1,000,000, use a smaller grid. Oversized requests fail rather than silently discarding draws. For `poly_result`, check the outer warnings as well as the stored fit. A narrow or collapsed bootstrap interval does not imply exact ratios.
 
-`tools/call` forwards the full `poly_*` name and validated arguments to
-`service.call(project, name, args)`. The service supplies the complete
+The server handles `poly_engines` and `poly_engine` directly without reading or writing the project. Their run IDs identify responses, not stored analyses. For other tools, `tools/call` forwards the full `poly_*` name and validated arguments to
+`service.call(project, name, args)`. Both paths return the same
 `{"run_id": ..., "warnings": [...], "result": {...}}` envelope. On success, read
 `structuredContent` or parse the equivalent single JSON text block, not both. Check
 `isError` first: tool errors have only a JSON text block containing

@@ -1956,6 +1956,743 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "poly_engines",
+      "description": "List built-in MCP engines without running them. Availability is not verification.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "engines": {
+                "type": "object",
+                "properties": {
+                  "iupac": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "enum": [
+                          "iupac"
+                        ]
+                      },
+                      "task": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "scope": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "builtin": {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      "available": {
+                        "type": "boolean"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "ready",
+                          "adapter_missing"
+                        ]
+                      },
+                      "status_note": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "verified": {
+                        "type": "boolean",
+                        "const": false
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "task",
+                      "scope",
+                      "builtin",
+                      "available",
+                      "status",
+                      "status_note",
+                      "verified"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "iupac"
+                ],
+                "additionalProperties": false
+              },
+              "verification_note": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "project_required": {
+                "type": "boolean",
+                "const": false
+              }
+            },
+            "required": [
+              "engines",
+              "verification_note",
+              "project_required"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "run_id",
+          "warnings",
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "poly_engine",
+      "description": "Compare cumulative M1 mole fractions against IUPAC V15 at fixed ratios, not a fit. Supply initial feed f0, conversion X, cumulative F and positive standard uncertainty dF for inverse_variance. No project records are created.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "iupac"
+            ]
+          },
+          "payload": {
+            "type": "object",
+            "properties": {
+              "r1": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 100
+              },
+              "r2": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 100
+              },
+              "weighting": {
+                "type": "string",
+                "enum": [
+                  "uniform",
+                  "inverse_variance"
+                ]
+              },
+              "rows": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 40,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "f0": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "exclusiveMaximum": 1
+                    },
+                    "X": {
+                      "type": "number",
+                      "minimum": 0.001,
+                      "maximum": 0.95,
+                      "description": "Total molar conversion, in exact increments of 0.001."
+                    },
+                    "F": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "dF": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "required": [
+                    "f0",
+                    "X",
+                    "F"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "r1",
+              "r2",
+              "weighting",
+              "rows"
+            ],
+            "additionalProperties": false,
+            "if": {
+              "properties": {
+                "weighting": {
+                  "const": "inverse_variance"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "rows": {
+                  "items": {
+                    "required": [
+                      "dF"
+                    ],
+                    "properties": {
+                      "dF": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "name",
+          "payload"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "reference": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "license": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "url": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "lines": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1024
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  }
+                },
+                "required": [
+                  "name",
+                  "license",
+                  "url",
+                  "sha256",
+                  "lines",
+                  "changes"
+                ],
+                "additionalProperties": false
+              },
+              "evidence": {
+                "type": "string",
+                "enum": [
+                  "numerical_comparison"
+                ]
+              },
+              "note": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "native_solver": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "rtol": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "max_iter": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000
+                  },
+                  "balance_tol": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "method",
+                  "rtol",
+                  "max_iter",
+                  "balance_tol"
+                ],
+                "additionalProperties": false
+              },
+              "r1": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 100
+              },
+              "r2": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 100
+              },
+              "weighting": {
+                "type": "string",
+                "enum": [
+                  "uniform",
+                  "inverse_variance"
+                ]
+              },
+              "tolerances": {
+                "type": "object",
+                "properties": {
+                  "fraction_abs": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "sse_abs_floor": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "sse_rel": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "fraction_abs",
+                  "sse_abs_floor",
+                  "sse_rel"
+                ],
+                "additionalProperties": false
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "f0": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "exclusiveMaximum": 1
+                    },
+                    "X": {
+                      "type": "number",
+                      "minimum": 0.001,
+                      "maximum": 0.95,
+                      "description": "Total molar conversion, in exact increments of 0.001."
+                    },
+                    "F": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "dF": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "exclusiveMinimum": 0
+                    },
+                    "native_F": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  },
+                  "required": [
+                    "f0",
+                    "X",
+                    "F",
+                    "dF",
+                    "native_F"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 40
+              },
+              "native_sse": {
+                "type": "number",
+                "minimum": 0
+              },
+              "comparisons": {
+                "type": "object",
+                "properties": {
+                  "0.001": {
+                    "type": "object",
+                    "properties": {
+                      "step": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "reference_sse": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "native_sse": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "sse_diff": {
+                        "type": "number"
+                      },
+                      "sse_abs_diff": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "sse_rel_diff": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "sse_tolerance": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "max_abs_fraction_diff": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "agrees_fraction": {
+                        "type": "boolean"
+                      },
+                      "agrees_sse": {
+                        "type": "boolean"
+                      },
+                      "rows": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "f0": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "exclusiveMaximum": 1
+                            },
+                            "X": {
+                              "type": "number",
+                              "minimum": 0.001,
+                              "maximum": 0.95,
+                              "description": "Total molar conversion, in exact increments of 0.001."
+                            },
+                            "F": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "dF": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "exclusiveMinimum": 0
+                            },
+                            "native_F": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "index": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 39
+                            },
+                            "reference_F": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "fraction_diff": {
+                              "type": "number"
+                            },
+                            "abs_fraction_diff": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "agrees_fraction": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "f0",
+                            "X",
+                            "F",
+                            "dF",
+                            "native_F",
+                            "index",
+                            "reference_F",
+                            "fraction_diff",
+                            "abs_fraction_diff",
+                            "agrees_fraction"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "minItems": 1,
+                        "maxItems": 40
+                      }
+                    },
+                    "required": [
+                      "step",
+                      "reference_sse",
+                      "native_sse",
+                      "sse_diff",
+                      "sse_abs_diff",
+                      "sse_rel_diff",
+                      "sse_tolerance",
+                      "max_abs_fraction_diff",
+                      "agrees_fraction",
+                      "agrees_sse",
+                      "rows"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "0.00001": {
+                    "type": "object",
+                    "properties": {
+                      "step": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "reference_sse": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "native_sse": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "sse_diff": {
+                        "type": "number"
+                      },
+                      "sse_abs_diff": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "sse_rel_diff": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "sse_tolerance": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "max_abs_fraction_diff": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "agrees_fraction": {
+                        "type": "boolean"
+                      },
+                      "agrees_sse": {
+                        "type": "boolean"
+                      },
+                      "rows": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "f0": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "exclusiveMaximum": 1
+                            },
+                            "X": {
+                              "type": "number",
+                              "minimum": 0.001,
+                              "maximum": 0.95,
+                              "description": "Total molar conversion, in exact increments of 0.001."
+                            },
+                            "F": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "dF": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "exclusiveMinimum": 0
+                            },
+                            "native_F": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "index": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 39
+                            },
+                            "reference_F": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "fraction_diff": {
+                              "type": "number"
+                            },
+                            "abs_fraction_diff": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "agrees_fraction": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "f0",
+                            "X",
+                            "F",
+                            "dF",
+                            "native_F",
+                            "index",
+                            "reference_F",
+                            "fraction_diff",
+                            "abs_fraction_diff",
+                            "agrees_fraction"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "minItems": 1,
+                        "maxItems": 40
+                      }
+                    },
+                    "required": [
+                      "step",
+                      "reference_sse",
+                      "native_sse",
+                      "sse_diff",
+                      "sse_abs_diff",
+                      "sse_rel_diff",
+                      "sse_tolerance",
+                      "max_abs_fraction_diff",
+                      "agrees_fraction",
+                      "agrees_sse",
+                      "rows"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "0.001",
+                  "0.00001"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "reference",
+              "evidence",
+              "note",
+              "native_solver",
+              "r1",
+              "r2",
+              "weighting",
+              "tolerances",
+              "rows",
+              "native_sse",
+              "comparisons"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "run_id",
+          "warnings",
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
     }
   ]
 }

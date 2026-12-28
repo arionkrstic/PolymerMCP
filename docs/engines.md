@@ -52,6 +52,12 @@ uv run --no-sync --with baybe==0.16.0 --with torch==2.16.0+cpu --index https://d
 
 Supply at least two measured responses in the objective's units. BayBE proposes a candidate for human review. It does not reserve a run, predict a measured value or control equipment. To reduce uncertainty in **reactivity ratios** instead, use [information gain](design.md).
 
+## Follow up in Python or MCP
+
+- [Compare the native solver with IUPAC and optional PolyKin](consensus.md), then review candidate measurements. The [read-only MCP tools](protocol.md) expose only the built-in IUPAC comparison.
+- [Convert binary mass and mole fractions](fractions.md) before comparing observations. Keep [measurement uncertainty at fixed ratios](precision.md) separate from [pointwise bands across paired ratio draws](curves.md).
+- [Generate hypothetical vinyl repeats with SMiPoly](library.md) or [inspect a local PolyOmics subset](subset.md). Simulations are not measured properties.
+
 ## Integration roadmap
 
 These are proposed next steps, in priority order. The catalog above lists what runs today.

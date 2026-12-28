@@ -82,19 +82,26 @@ benchmarks/upgrade.py:114 function replay
 benchmarks/wheelhouse.py:11 function main
 docs/architecture.md:-
 docs/calculators.md:-
+docs/consensus.md:-
+docs/curves.md:-
 docs/data.md:-
 docs/design.md:-
 docs/distribution.md:-
 docs/engines.md:-
 docs/feed-basis.md:-
+docs/fractions.md:-
 docs/identity.md:-
 docs/inference.md:-
 docs/jobs.md:-
 docs/kinetics.md:-
+docs/library.md:-
+docs/precision.md:-
+docs/protocol.md:-
 docs/screen.md:-
 docs/server.md:-
 docs/setup.md:-
 docs/store.md:-
+docs/subset.md:-
 docs/updater.md:-
 docs/validation.md:-
 docs/windows.md:-
@@ -145,6 +152,16 @@ src/polymermcp/comparison.py:11 function _fit
 src/polymermcp/comparison.py:23 function _check_revision
 src/polymermcp/comparison.py:43 function _summary
 src/polymermcp/comparison.py:56 function compare
+src/polymermcp/composition_basis.py:29 function _invalid
+src/polymermcp/composition_basis.py:33 function _record
+src/polymermcp/composition_basis.py:50 function _identifier
+src/polymermcp/composition_basis.py:57 function _pair
+src/polymermcp/composition_basis.py:66 function _numbers
+src/polymermcp/composition_basis.py:76 function _fractions
+src/polymermcp/composition_basis.py:83 function _float
+src/polymermcp/composition_basis.py:90 function _transform
+src/polymermcp/composition_basis.py:108 function _balance
+src/polymermcp/composition_basis.py:137 function convert
 src/polymermcp/coverage.py:8 function table_summary
 src/polymermcp/coverage.py:13 function distinct
 src/polymermcp/coverage.py:16 function bounds
@@ -223,6 +240,11 @@ src/polymermcp/engine_baybe.py:74 function _check_json
 src/polymermcp/engine_baybe.py:97 function _require_baybe
 src/polymermcp/engine_baybe.py:109 function run
 src/polymermcp/engine_baybe.py:219 function points
+src/polymermcp/engine_consensus.py:14 function example
+src/polymermcp/engine_consensus.py:23 function _rank
+src/polymermcp/engine_consensus.py:54 function _drift
+src/polymermcp/engine_consensus.py:106 function _comparisons
+src/polymermcp/engine_consensus.py:142 function run
 src/polymermcp/engine_iupac.py:73 class _Row
 src/polymermcp/engine_iupac.py:81 function _strict_number
 src/polymermcp/engine_iupac.py:95 function _exact_milli
@@ -242,6 +264,11 @@ src/polymermcp/engine_polykin.py:196 function _cumulative
 src/polymermcp/engine_polykin.py:207 function _native_points
 src/polymermcp/engine_polykin.py:272 function example
 src/polymermcp/engine_polykin.py:277 function run
+src/polymermcp/engine_polyomics.py:20 function example
+src/polymermcp/engine_polyomics.py:50 function _read
+src/polymermcp/engine_polyomics.py:84 function _identity
+src/polymermcp/engine_polyomics.py:92 function _group_count
+src/polymermcp/engine_polyomics.py:116 function run
 src/polymermcp/engine_radonpy.py:38 function example
 src/polymermcp/engine_radonpy.py:43 function _validate_payload
 src/polymermcp/engine_radonpy.py:62 function _parse_repeat
@@ -257,6 +284,15 @@ src/polymermcp/engine_radonpy.py:294 function _require_radonpy
 src/polymermcp/engine_radonpy.py:320 function _load_poly
 src/polymermcp/engine_radonpy.py:330 function _generate
 src/polymermcp/engine_radonpy.py:341 function run
+src/polymermcp/engine_smipoly.py:25 class _Monomer
+src/polymermcp/engine_smipoly.py:34 function example
+src/polymermcp/engine_smipoly.py:46 function _site
+src/polymermcp/engine_smipoly.py:69 function _parse
+src/polymermcp/engine_smipoly.py:94 function _validate
+src/polymermcp/engine_smipoly.py:117 function _generator
+src/polymermcp/engine_smipoly.py:133 function _expected
+src/polymermcp/engine_smipoly.py:144 function _checked_unit
+src/polymermcp/engine_smipoly.py:171 function run
 src/polymermcp/engines.py:21 class _EngineSpec
 src/polymermcp/engines.py:31 method requirement
 src/polymermcp/engines.py:81 function _spec
@@ -382,10 +418,23 @@ src/polymermcp/kinetics.py:257 function drift
 src/polymermcp/polyomics.py:28 class _Composition
 src/polymermcp/polyomics.py:39 function _validate_catalog
 src/polymermcp/polyomics.py:61 function read_subset
+src/polymermcp/prediction_bands.py:19 function _number
+src/polymermcp/prediction_bands.py:31 function _pairs
+src/polymermcp/prediction_bands.py:40 function _summary
+src/polymermcp/prediction_bands.py:51 function bands
 src/polymermcp/presentation.py:14 function _ratios
 src/polymermcp/presentation.py:20 function _summary
 src/polymermcp/presentation.py:123 function summarize
 src/polymermcp/presentation.py:145 function warning_lines
+src/polymermcp/propagation.py:20 class _Check
+src/polymermcp/propagation.py:27 function _number
+src/polymermcp/propagation.py:34 function _validate
+src/polymermcp/propagation.py:50 function _probe
+src/polymermcp/propagation.py:64 function _derivative
+src/polymermcp/propagation.py:90 function _boundary
+src/polymermcp/propagation.py:104 function _linearization_warning
+src/polymermcp/propagation.py:125 function _point
+src/polymermcp/propagation.py:167 function propagate
 src/polymermcp/release.py:21 function build_assets
 src/polymermcp/release.py:63 function main
 src/polymermcp/replicates.py:13 function _energy_stationarity
@@ -427,24 +476,26 @@ src/polymermcp/sequences.py:12 function _number
 src/polymermcp/sequences.py:23 function _probability
 src/polymermcp/sequences.py:33 function _mean_run
 src/polymermcp/sequences.py:49 function sequence_stats
-src/polymermcp/server.py:26 function _object
-src/polymermcp/server.py:35 function _array
-src/polymermcp/server.py:39 function _choice
-src/polymermcp/server.py:43 function _integer
-src/polymermcp/server.py:47 function schemas
-src/polymermcp/server.py:61 function tool
-src/polymermcp/server.py:281 function _bounded
-src/polymermcp/server.py:287 function _error
-src/polymermcp/server.py:292 function _run_sync
-src/polymermcp/server.py:301 function _server
-src/polymermcp/server.py:306 function list_tools
-src/polymermcp/server.py:309 function validate_arguments
-src/polymermcp/server.py:355 function call_tool
-src/polymermcp/server.py:395 function list_resources
-src/polymermcp/server.py:399 function list_templates
-src/polymermcp/server.py:409 function read_resource
-src/polymermcp/server.py:432 function _run
-src/polymermcp/server.py:438 function serve
+src/polymermcp/server.py:27 function _object
+src/polymermcp/server.py:36 function _array
+src/polymermcp/server.py:40 function _choice
+src/polymermcp/server.py:44 function _integer
+src/polymermcp/server.py:48 function _iupac_schemas
+src/polymermcp/server.py:119 function schemas
+src/polymermcp/server.py:145 function tool
+src/polymermcp/server.py:385 function _engine_catalog
+src/polymermcp/server.py:398 function _bounded
+src/polymermcp/server.py:404 function _error
+src/polymermcp/server.py:409 function _run_sync
+src/polymermcp/server.py:418 function _server
+src/polymermcp/server.py:423 function list_tools
+src/polymermcp/server.py:426 function validate_arguments
+src/polymermcp/server.py:475 function call_tool
+src/polymermcp/server.py:525 function list_resources
+src/polymermcp/server.py:529 function list_templates
+src/polymermcp/server.py:539 function read_resource
+src/polymermcp/server.py:562 function _run
+src/polymermcp/server.py:568 function serve
 src/polymermcp/service.py:23 function encode
 src/polymermcp/service.py:29 function pin
 src/polymermcp/service.py:44 function check_pin
@@ -1114,6 +1165,105 @@ tests/test_presentation.py:90 function test_unsupported_output_falls_back
 tests/test_public_upgrade.py:8 function test_anonymous
 tests/test_public_upgrade.py:17 function test_checks
 tests/test_public_upgrade.py:23 function cli
+tests/test_r2_consensus.py:15 function _ideal
+tests/test_r2_consensus.py:30 function test_analytic_example_keeps_failed_coarse_check
+tests/test_r2_consensus.py:66 function test_grouped_drift_duplicates_and_independent_measurement_errors
+tests/test_r2_consensus.py:70 function dispatch
+tests/test_r2_consensus.py:129 function test_numerical_pass_does_not_require_zero_measured_residual
+tests/test_r2_consensus.py:137 function test_ranking_uses_standard_uncertainty_even_for_uniform_sse
+tests/test_r2_consensus.py:170 function test_refuse_before_optional_dispatch
+tests/test_r2_consensus.py:179 function test_bad_candidate_never_runs_polykin
+tests/test_r2_consensus.py:190 function test_missing_opt_in_and_overflow_are_not_silently_accepted
+tests/test_r2_consensus.py:203 function test_requested_engine_failure_is_not_an_agreement
+tests/test_r2_consensus.py:206 function dispatch
+tests/test_r2_consensus.py:217 function test_documented_example
+tests/test_r2_consensus.py:226 function test_optional_installed_polykin_parity
+tests/test_r2_curves.py:15 function test_documented_example
+tests/test_r2_curves.py:28 function test_paired_percentiles_from_ideal_batch_balance
+tests/test_r2_curves.py:53 function test_degenerate_or_invariant_prediction
+tests/test_r2_curves.py:61 function test_abstention_is_local_to_one_channel_and_conversion
+tests/test_r2_curves.py:72 function test_exchange_reverses_quantiles_at_every_conversion
+tests/test_r2_curves.py:114 function test_rejects_invalid_inputs_before_solving
+tests/test_r2_curves.py:124 function test_tail_resolution_depends_on_accepted_count_and_level
+tests/test_r2_curves.py:132 function test_work_limits_precede_solver
+tests/test_r2_curves.py:143 function test_one_failed_draw_stops_entire_grid
+tests/test_r2_curves.py:151 function test_nonfinite_solver_output_is_not_published
+tests/test_r2_curves.py:152 function broken
+tests/test_r2_fractions.py:13 function measurement
+tests/test_r2_fractions.py:29 function reference
+tests/test_r2_fractions.py:39 function reject
+tests/test_r2_fractions.py:49 function test_documented_example_and_independent_record
+tests/test_r2_fractions.py:72 function test_mole_to_mass_round_trip_with_repeat_unit_masses
+tests/test_r2_fractions.py:85 function test_exchange_preserves_trace_and_uncertainty
+tests/test_r2_fractions.py:102 function test_jacobian_uses_both_independent_readings_before_closure
+tests/test_r2_fractions.py:120 function test_exact_depletion_and_small_rounding_error
+tests/test_r2_fractions.py:133 function test_balance_checks_measured_role_after_conversion
+tests/test_r2_fractions.py:171 function test_reject_ambiguous_or_incompatible_data
+tests/test_r2_fractions.py:176 function test_no_implicit_defaults
+tests/test_r2_fractions.py:209 function test_strict_numeric_pairs
+tests/test_r2_fractions.py:225 function test_balance_requires_matching_order_and_total_mole_conversion
+tests/test_r2_fractions.py:229 function test_missing_balance_basis_or_non_object
+tests/test_r2_library.py:17 function _request
+tests/test_r2_library.py:21 function _install
+tests/test_r2_library.py:22 function version
+tests/test_r2_library.py:26 function load
+tests/test_r2_library.py:34 function _assert_problem
+tests/test_r2_library.py:43 function test_example_fresh_and_offline
+tests/test_r2_library.py:44 function forbidden
+tests/test_r2_library.py:72 function test_closed_bounded_request
+tests/test_r2_library.py:102 function test_whole_batch_checked_before_optional_import
+tests/test_r2_library.py:109 function test_pin_before_import
+tests/test_r2_library.py:110 function version
+tests/test_r2_library.py:120 function test_broken_optional_installation
+tests/test_r2_library.py:121 function broken
+tests/test_r2_library.py:132 function test_declines_are_not_reacted
+tests/test_r2_library.py:141 function _check_example
+tests/test_r2_library.py:162 function test_provenance_stable_under_permutation
+tests/test_r2_library.py:163 function generate
+tests/test_r2_library.py:179 function test_maximum_batch_retains_all_links
+tests/test_r2_library.py:189 function test_distinct_side_chain_stereo_not_merged
+tests/test_r2_library.py:194 function generate
+tests/test_r2_library.py:207 function test_invalid_or_rewired_product_fails_closed
+tests/test_r2_library.py:213 function test_validate_all_backend_variants
+tests/test_r2_library.py:218 function test_backend_molecule_must_also_match
+tests/test_r2_library.py:223 function _inventory
+tests/test_r2_library.py:227 function test_real_optional_smoke_and_graph_oracle
+tests/test_r2_precision.py:14 function test_ideal_example_and_repeatability
+tests/test_r2_precision.py:29 function _oracle
+tests/test_r2_precision.py:37 function test_asymmetric_independent_finite_perturbations
+tests/test_r2_precision.py:53 function test_tiny_conversion_uses_in_domain_stencil_and_initial_limit
+tests/test_r2_precision.py:64 function test_swapping_components_reverses_residual_not_uncertainty
+tests/test_r2_precision.py:76 function test_zero_variance_and_boundary_do_not_create_weights
+tests/test_r2_precision.py:89 function test_curvature_matters_even_when_local_derivatives_are_stable
+tests/test_r2_precision.py:96 function test_steep_feed_response_fails_the_two_step_check
+tests/test_r2_precision.py:106 function test_resolution_floor_and_joint_inventory_boundary
+tests/test_r2_precision.py:120 function test_exhaustion_is_not_extrapolated
+tests/test_r2_precision.py:150 function test_invalid_rows_have_stable_errors
+tests/test_r2_precision.py:159 function test_bounded_complete_rows
+tests/test_r2_precision.py:166 function test_invalid_ratio
+tests/test_r2_protocol.py:29 function test_engine_contract
+tests/test_r2_protocol.py:61 function _success
+tests/test_r2_protocol.py:72 function _error
+tests/test_r2_protocol.py:82 function _exercise
+tests/test_r2_protocol.py:137 function test_stdio_engine_parity
+tests/test_r2_protocol.py:151 function snapshot
+tests/test_r2_protocol.py:159 function test_stdio_unavailable
+tests/test_r2_subset.py:14 function _payload
+tests/test_r2_subset.py:22 function _row
+tests/test_r2_subset.py:36 function _catalog
+tests/test_r2_subset.py:50 function _pin
+tests/test_r2_subset.py:58 function _reject
+tests/test_r2_subset.py:67 function test_documented_example_is_fresh_pinned_and_does_not_train
+tests/test_r2_subset.py:86 function test_fixture_label_is_not_inferred_from_revision_or_manifest
+tests/test_r2_subset.py:92 function test_exact_bytes_and_both_levels_of_pins
+tests/test_r2_subset.py:111 function test_transitive_groups_and_canonical_repeats_match_screen_split
+tests/test_r2_subset.py:137 function test_catalog_preserves_order_fractions_stereo_and_never_enters_screen
+tests/test_r2_subset.py:159 function test_grouping_import_failure_is_closed_after_validation
+tests/test_r2_subset.py:166 function test_warnings_are_aggregated_not_per_record
+tests/test_r2_subset.py:188 function test_invalid_grouping_endpoint_or_structure
+tests/test_r2_subset.py:192 function test_reject_mixed_forms_invalid_shares_and_provenance
+tests/test_r2_subset.py:206 function test_fixed_revision_required_even_when_manifest_matches
+tests/test_r2_subset.py:212 function test_strict_envelope_and_bounded_utf8_json
 tests/test_ratio_oracle.py:12 function test_component_moles_and_refit_are_independent
 tests/test_ratio_oracle.py:13 function forbidden
 tests/test_ratio_oracle.py:36 function test_component_moles_preserves_tiny_conversion
@@ -1346,14 +1496,14 @@ tests/test_sequences.py:215 function test_positive_triad_must_not_underflow_to_s
 tests/test_sequences.py:221 function test_valid_call_after_refusal
 tests/test_sequences.py:229 function test_extreme_finite_inputs_stay_finite_or_refuse
 tests/test_server.py:45 function test_registry_matches_starter_and_is_independent_of_callers
-tests/test_server.py:73 function test_extensions_closed_inputs_and_stage_output
-tests/test_server.py:95 function call
-tests/test_server.py:115 function resource
-tests/test_server.py:126 function check_tools
-tests/test_server.py:148 function check_errors
-tests/test_server.py:173 function check_resources
-tests/test_server.py:210 function exercise_stdio
-tests/test_server.py:237 function test_stdio
+tests/test_server.py:75 function test_extensions_closed_inputs_and_stage_output
+tests/test_server.py:97 function call
+tests/test_server.py:117 function resource
+tests/test_server.py:128 function check_tools
+tests/test_server.py:150 function check_errors
+tests/test_server.py:175 function check_resources
+tests/test_server.py:212 function exercise_stdio
+tests/test_server.py:239 function test_stdio
 tests/test_service.py:10 function test_staging
 tests/test_snapshot.py:9 function test_queue_backup
 tests/test_snapshot.py:19 function test_snapshot

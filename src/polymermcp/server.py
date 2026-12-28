@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Callable
 from pathlib import Path
+from uuid import uuid4
 
 import anyio
 from jsonschema import Draft202012Validator
@@ -44,6 +45,77 @@ def _integer(maximum: int) -> dict:
     return {"type": "integer", "minimum": 1, "maximum": maximum}
 
 
+def _iupac_schemas() -> tuple[dict, dict]:
+    ratio = {"type": "number", "minimum": 0.01, "maximum": 100}
+    weighting = _choice("uniform", "inverse_variance")
+    fraction = {"type": "number", "minimum": 0, "maximum": 1}
+    positive = {"type": "number", "exclusiveMinimum": 0}
+    observation: dict[str, dict] = {
+        "f0": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+        # Float multipleOf rejects some exact decimal grid points. The adapter checks the grid.
+        "X": {
+            "type": "number",
+            "minimum": 0.001,
+            "maximum": 0.95,
+            "description": "Total molar conversion, in exact increments of 0.001.",
+        },
+        "F": fraction,
+        "dF": {"type": ["number", "null"], "exclusiveMinimum": 0},
+    }
+    row = _object(**observation) | {"required": ["f0", "X", "F"]}
+    # Reject oversized batches before walking every item in the validator.
+    rows = {"type": "array", "minItems": 1, "maxItems": 40, "items": row}
+    payload = _object(r1=ratio, r2=ratio, weighting=weighting, rows=rows)
+    weighted_row = {"required": ["dF"], "properties": {"dF": positive}}
+    payload["if"] = {"properties": {"weighting": {"const": "inverse_variance"}}}
+    payload["then"] = {"properties": {"rows": {"items": weighted_row}}}
+
+    text = {"type": "string", "minLength": 1, "maxLength": 1024}
+    number = {"type": "number"}
+    nonnegative = {"type": "number", "minimum": 0}
+    flag = {"type": "boolean"}
+    prediction = {**observation, "native_F": fraction}
+    difference = _object(
+        **prediction,
+        index={"type": "integer", "minimum": 0, "maximum": 39},
+        reference_F=fraction,
+        fraction_diff=number,
+        abs_fraction_diff=fraction,
+        agrees_fraction=flag,
+    )
+    comparison = _object(
+        step=positive,
+        reference_sse=nonnegative,
+        native_sse=nonnegative,
+        sse_diff=number,
+        sse_abs_diff=nonnegative,
+        sse_rel_diff={"type": ["number", "null"], "minimum": 0},
+        sse_tolerance=positive,
+        max_abs_fraction_diff=fraction,
+        agrees_fraction=flag,
+        agrees_sse=flag,
+        rows=_array(difference, 40),
+    )
+    result = _object(
+        reference=_object(
+            name=text, license=text, url=text, sha256=text, lines=text, changes=_array(text, 50)
+        ),
+        evidence=_choice("numerical_comparison"),
+        note=text,
+        native_solver=_object(
+            method=text, rtol=positive, max_iter=_integer(1_000_000), balance_tol=positive
+        ),
+        r1=ratio,
+        r2=ratio,
+        weighting=weighting,
+        tolerances=_object(fraction_abs=positive, sse_abs_floor=positive, sse_rel=positive),
+        rows=_array(_object(**prediction), 40),
+        native_sse=nonnegative,
+        comparisons=_object(**{"0.001": comparison, "0.00001": comparison}),
+    )
+    return _object(name=_choice("iupac"), payload=payload), result
+
+
 def schemas() -> list[dict]:
     """Build the starter-format registry without reading a checkout or importing the service."""
     identifier = _ID.copy()
@@ -57,6 +129,18 @@ def schemas() -> list[dict]:
     state = _choice("queued", "running", "succeeded", "failed", "cancelled")
     status = _object(job_id=identifier, state=state)
     artifacts = _array(identifier, 200, 0)
+    read_only = {"annotations": {"readOnlyHint": True, "openWorldHint": False}}
+    engine_input, engine_result = _iupac_schemas()
+    builtin = _object(
+        name=_choice("iupac"),
+        task=text,
+        scope=text,
+        builtin={"type": "boolean", "const": True},
+        available={"type": "boolean"},
+        status=_choice("ready", "adapter_missing"),
+        status_note=text,
+        verified={"type": "boolean", "const": False},
+    )
 
     def tool(name: str, description: str, inputs: dict, result: dict | None = None) -> dict:
         return {
@@ -275,7 +359,40 @@ def schemas() -> list[dict]:
         ),
         tool("replay", "Replay a job from its recorded inputs.", job),
         tool("artifact", "Read a bounded project artifact by ID.", _object(artifact_id=identifier)),
+        tool(
+            "engines",
+            "List built-in MCP engines without running them. Availability is not verification.",
+            _object(),
+            _object(
+                engines=_object(iupac=builtin),
+                verification_note=text,
+                project_required={"type": "boolean", "const": False},
+            ),
+        )
+        | read_only,
+        tool(
+            "engine",
+            "Compare cumulative M1 mole fractions against IUPAC V15 at fixed ratios, not a fit. "
+            "Supply initial feed f0, conversion X, cumulative F and positive standard uncertainty "
+            "dF for inverse_variance. No project records are created.",
+            engine_input,
+            engine_result,
+        )
+        | read_only,
     ]
+
+
+def _engine_catalog() -> dict:
+    from . import engines
+
+    # Inspect only the built-in spec, not optional distributions or other registry entries.
+    entry = engines._inspect_spec(engines._spec("iupac"))
+    fields = ("name", "task", "scope", "builtin", "available", "status", "status_note", "verified")
+    return {
+        "engines": {"iupac": {key: entry[key] for key in fields}},
+        "verification_note": "Adapter discovery does not verify a calculation.",
+        "project_required": False,
+    }
 
 
 def _bounded(text: str, message: str = "Content exceeds 4 MiB") -> str:
@@ -324,13 +441,16 @@ def _server(project: Path) -> Server:
                 raise Problem("validation", "Arguments do not match the tool schema")
 
         if error.validator == "required":
-            missing = next(key for key in schema["required"] if key not in error.instance)
+            # A conditional schema can require additional fields (e.g. weighted rows).
+            missing = next(key for key in error.validator_value if key not in error.instance)
             path = f"{path}.{missing}" if path else missing
             message = "This field is required"
         elif error.validator == "additionalProperties":
             message = "Remove unrecognized fields"
         elif "enum" in schema:
             message = "Choose one of: " + ", ".join(schema["enum"])
+        elif schema["type"] == ["number", "null"]:
+            message = "Use a positive number; only uniform weighting permits null"
         elif schema["type"] in ("integer", "number"):
             message = "Use an integer" if schema["type"] == "integer" else "Use a number"
             if "maximum" in schema:
@@ -373,9 +493,19 @@ def _server(project: Path) -> Server:
                     raise Problem("validation", "Use two distinct monomer IDs", ["pair"]) from None
             if name == "poly_stage":
                 _bounded(arguments["csv"])
-            from .service import call
+            if name in ("poly_engines", "poly_engine"):
+                if name == "poly_engines":
+                    result = await _run_sync(_engine_catalog)
+                else:
+                    from . import engines
 
-            envelope = await _run_sync(call, project, name, arguments)
+                    # Never dispatch a client-supplied module or a newly registered adapter.
+                    result = await _run_sync(engines.run, "iupac", arguments["payload"])
+                envelope = {"run_id": uuid4().hex, "warnings": [], "result": result}
+            else:
+                from .service import call
+
+                envelope = await _run_sync(call, project, name, arguments)
             if not Draft202012Validator(tool.outputSchema).is_valid(envelope):
                 raise Problem("internal", "Service response does not match the tool schema")
             text = json.dumps(envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
