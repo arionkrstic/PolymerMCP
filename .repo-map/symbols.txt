@@ -33,6 +33,7 @@ benchmarks/lammps_smoke.py:57 function _environment
 benchmarks/lammps_smoke.py:75 function _measure
 benchmarks/lammps_smoke.py:122 function main
 benchmarks/native.py:14 function measure
+benchmarks/release_policy.py:14 function check_tag
 benchmarks/screen.py:9 function main
 benchmarks/upgrade.py:26 function build
 benchmarks/upgrade.py:45 function exercise
@@ -693,6 +694,9 @@ tests/test_release_checks.py:13 function test_prerelease_alias
 tests/test_release_checks.py:23 function test_replay_when_only_packaging_changed
 tests/test_release_checks.py:32 function test_no_space
 tests/test_release_checks.py:42 function test_doctor_checks_protocol
+tests/test_release_policy.py:17 function test_release_identity
+tests/test_release_policy.py:35 function test_no_aliases_or_mismatches
+tests/test_release_policy.py:49 function test_unprotected_or_not_current_main
 tests/test_replicates.py:13 function run
 tests/test_replicates.py:30 function test_independent_seed_statistics_and_size_effects
 tests/test_replicates.py:66 function test_insufficient_seeds_do_not_report_zero_uncertainty
