@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
 - Run `crosscheck` on an imported kinetics table to see how well the model predicts each unseen feed, with errors against a feed-only baseline, bias, coverage denominators and warnings for inconsistent aliquots.
 

@@ -4,18 +4,18 @@ This is a local operator API, not an MCP tool. It only installs published GitHub
 `arionkrstic/PolymerMCP`. It does not update a checkout, the controller, an activated venv,
 a pip/uv installation, or a project in place. There is no source-build or unsigned fallback.
 
-## Install the preview
+## Install PolymerMCP
 
-Use these commands only once [v0.1.0-rc.1](https://github.com/arionkrstic/PolymerMCP/releases/tag/v0.1.0-rc.1) is published. You need native CPython 3.12 with `venv` and `ensurepip`, a current [GitHub CLI](https://cli.github.com/) on PATH, internet access and at least 5 GiB free. No GitHub login is required. Use an empty private working directory and a new install path. Stop if verification fails. The downloads are separate from your projects.
+Check that [v0.1.0](https://github.com/arionkrstic/PolymerMCP/releases/tag/v0.1.0) is published. You need native CPython 3.12 with `venv` and `ensurepip`, a current [GitHub CLI](https://cli.github.com/) on PATH, internet access and at least 5 GiB free. No GitHub login is required. Use an empty private working directory and a new install path. Stop if verification fails. The downloads are separate from your projects.
 
 ### Linux x86-64 and macOS Apple Silicon
 
 ```sh
-base=https://github.com/arionkrstic/PolymerMCP/releases/download/v0.1.0-rc.1
+base=https://github.com/arionkrstic/PolymerMCP/releases/download/v0.1.0
 curl -fLSs "$base/install.py" -o install.py &&
 curl -fLSs "$base/provenance.json" -o provenance.json &&
-gh attestation verify ./install.py --repo arionkrstic/PolymerMCP --bundle provenance.json --source-ref refs/tags/v0.1.0-rc.1 --cert-identity https://github.com/arionkrstic/PolymerMCP/.github/workflows/release.yml@refs/tags/v0.1.0-rc.1 --cert-oidc-issuer https://token.actions.githubusercontent.com --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners &&
-python3.12 -I install.py --parent "$HOME/PolymerMCP-app" --tag v0.1.0-rc.1
+gh attestation verify ./install.py --repo arionkrstic/PolymerMCP --bundle provenance.json --source-ref refs/tags/v0.1.0 --cert-identity https://github.com/arionkrstic/PolymerMCP/.github/workflows/release.yml@refs/tags/v0.1.0 --cert-oidc-issuer https://token.actions.githubusercontent.com --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners &&
+python3.12 -I install.py --parent "$HOME/PolymerMCP-app" --tag v0.1.0
 ```
 
 ```sh
@@ -28,12 +28,12 @@ polymermcp demo --offline --project "$HOME/polymer-example" --out "$HOME/polymer
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$base = 'https://github.com/arionkrstic/PolymerMCP/releases/download/v0.1.0-rc.1'
+$base = 'https://github.com/arionkrstic/PolymerMCP/releases/download/v0.1.0'
 Invoke-WebRequest "$base/install.py" -OutFile install.py -UseBasicParsing -ErrorAction Stop
 Invoke-WebRequest "$base/provenance.json" -OutFile provenance.json -UseBasicParsing -ErrorAction Stop
-gh attestation verify ./install.py --repo arionkrstic/PolymerMCP --bundle provenance.json --source-ref refs/tags/v0.1.0-rc.1 --cert-identity https://github.com/arionkrstic/PolymerMCP/.github/workflows/release.yml@refs/tags/v0.1.0-rc.1 --cert-oidc-issuer https://token.actions.githubusercontent.com --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
+gh attestation verify ./install.py --repo arionkrstic/PolymerMCP --bundle provenance.json --source-ref refs/tags/v0.1.0 --cert-identity https://github.com/arionkrstic/PolymerMCP/.github/workflows/release.yml@refs/tags/v0.1.0 --cert-oidc-issuer https://token.actions.githubusercontent.com --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
 if ($LASTEXITCODE -ne 0) { throw 'Installer verification failed' }
-py -3.12 -I install.py --parent "$HOME\PolymerMCP-app" --tag v0.1.0-rc.1
+py -3.12 -I install.py --parent "$HOME\PolymerMCP-app" --tag v0.1.0
 if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
 ```
 
@@ -47,7 +47,7 @@ The function defines a shortcut for this shell. Reuse the function definition in
 
 ## Updates
 
-A source checkout uses [a separate workflow](setup.md). For a managed installation the operator commands are `polymermcp update --check`, `polymermcp update --dry-run`, `polymermcp update`, `polymermcp update --version 0.2.0` (example pin, not an available release), `polymermcp update --channel prerelease` and `polymermcp rollback`. Here `polymermcp` means the stable controller invocation below. Put `update` or `rollback` first, before `--json`. Allow at least 5 GiB free. Only the core environment is managed. Shut down the server before switching and reconnect afterward. No startup update or project migration is performed.
+A source checkout uses [a separate workflow](setup.md). For a managed installation the operator commands are `polymermcp update --check`, `polymermcp update --dry-run`, `polymermcp update`, `polymermcp update --version 0.1.0`, `polymermcp update --channel prerelease` and `polymermcp rollback`. Here `polymermcp` means the stable controller invocation below. Put `update` or `rollback` first, before `--json`. Allow at least 5 GiB free. Only the core environment is managed. Shut down the server before switching and reconnect afterward. No startup update or project migration is performed.
 
 ## Advanced: bootstrap with an existing trusted controller
 
@@ -94,7 +94,7 @@ updater.rollback() -> dict
   mutually exclusive. Both use temporary files and the lock, not a pointer change.
 - `update()` installs only a newer release. `version` is an exact bare version, not a URL,
   tag, range or branch. Use rollback for downgrades. `stable` excludes prereleases;
-  `preview` includes them. Highest supported SemVer wins, not publication order. No silent
+  `--channel prerelease` includes them. Highest supported SemVer wins, not publication order. No silent
   fallback when its assets are missing, invalid or incompatible.
 - Discovery, bootstrap and verification refuse `offline=True` or `POLYMERMCP_OFFLINE=1`.
   Only `0`, `false`, `no` or an unset variable permit online access. `offline=False` cannot
@@ -206,3 +206,7 @@ execution precedes these checks. Missing tooling, timeout or verification failur
 `tests/test_updater.py` replaces transport and attestation verification **only in tests**
 with exact synthetic bytes keyed by tag and filename. The offline `benchmarks/upgrade.py` rehearsal uses release-format bundles and dependency lists, a local wheel cache and simulated proof. It checks that missing proof and altered downloads leave the launcher and installed version unchanged. The two-version test runs real local
 venvs and small fixture CLIs, not real releases, GitHub authorization or production signing.
+
+## Check the public upgrade path
+
+After both releases are published, maintainers can run the **Public upgrade and rollback** workflow on `main`. It uses an empty GitHub CLI configuration and a temporary install outside the source tree. On each OS it verifies the preview installer against its pinned commit, runs the offline demo, checks and installs 0.1.0, then rolls back. It checks the launcher bytes, MCP initialization and both demo analyses at each version. This test uses public downloads, unlike the offline upgrade fixtures in ordinary CI.
