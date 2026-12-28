@@ -23,6 +23,11 @@ underscores or hyphens. Extension results are objects and may contain additional
 
 | Tool | Arguments | Use |
 | --- | --- | --- |
+| `poly_balance` | `f0`, `X`, `f1`, `F`, `tolerance` | Check M1 balance with an absolute half-width on each reported fraction. |
+| `poly_target` | `target`, `X`, `r1`, `r2` | Find the initial feed for a cumulative composition, given positive ratios. |
+| `poly_sequences` | `f1`, `r1`, `r2` | Estimate ordered sequence fractions and run lengths at fixed feed. |
+| `poly_moments` | `molar_mass`, `mass` | Compute molar mass averages from paired arrays of g/mol and integrated bin masses. |
+| `poly_timecourse` | `minutes`, `conversion`, `target` | Interpolate times from strictly increasing paired observations. |
 | `poly_capabilities` | `{}` | Inspect capabilities; package discovery alone does not establish backend readiness. |
 | `poly_stage` | `request_id`, `csv`, `evidence`, `standard` | Send nonempty inline CSV (≤4 MiB UTF-8), `measured`, `synthetic` or `simulated` evidence, and a boolean flag meaning dF is a standard uncertainty. Pass the returned `artifact_id` and `manifest_id` to `poly_ingest` with its format and a new request ID. |
 | `poly_history` | Optional `limit`, `offset` | Page through tables and fits, newest first. Continue at `next_offset` until it is null. |

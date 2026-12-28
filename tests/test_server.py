@@ -47,8 +47,19 @@ def test_registry_matches_starter_and_is_independent_of_callers():
     original = {tool["name"]: tool for tool in snapshot["tools"]}
     tools = server.schemas()
     registry = {tool["name"]: tool for tool in tools}
-    assert len(tools) == len(registry) == 20
-    assert registry.keys() == {"poly_" + key for key in [*STARTER, *EXTENSIONS]}
+    assert len(tools) == len(registry) == 25
+    assert registry.keys() == {
+        "poly_" + key
+        for key in [
+            *STARTER,
+            *EXTENSIONS,
+            "balance",
+            "target",
+            "sequences",
+            "moments",
+            "timecourse",
+        ]
+    }
     for name in STARTER:
         key = "poly_" + name
         assert registry[key] == original[key]

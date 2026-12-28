@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check rounded material balances, solve for initial feed, estimate sequence statistics, calculate molar mass averages and interpolate times from conversion samples. These calculations work without a saved project in Python and the CLI and are available over MCP.
+
 - Find past imports and fits with `history`, replay and compare related fits with `compare`, and test predictions against whole groups with `holdout`.
 - Save a report directly from `demo --out`. Inspect residuals by conversion and see why a bootstrap interval was withheld.
 - Check table coverage and weighting with `describe`, `poly_describe` and `poly_history`. MCP reports the invalid field without repeating private values.

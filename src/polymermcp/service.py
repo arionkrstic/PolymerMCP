@@ -284,6 +284,26 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
     def result(data: dict, run_id=None, warnings=None) -> dict:
         return {"run_id": run_id or uuid4().hex, "result": data, "warnings": warnings or []}
 
+    if op == "balance":
+        from .balance import check_balance
+
+        return result(check_balance(**a))
+    if op == "target":
+        from .target import target_feed
+
+        return result(target_feed(**a))
+    if op == "sequences":
+        from .sequences import sequence_stats
+
+        return result(sequence_stats(**a))
+    if op == "moments":
+        from .distribution_moments import mass_moments
+
+        return result(mass_moments(**a))
+    if op == "timecourse":
+        from .timecourse import time_at_conversion
+
+        return result(time_at_conversion(**a))
     if op == "instant":
         return result({"F1": instant(a["f1"], a["r1"], a["r2"])})
     if op == "drift":

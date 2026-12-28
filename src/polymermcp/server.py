@@ -50,6 +50,7 @@ def schemas() -> list[dict]:
     text = {"type": "string", "minLength": 1, "maxLength": 1024}
     fraction = {"type": "number", "minimum": 0, "maximum": 1}
     conversion = {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1}
+    positive = {"type": "number", "exclusiveMinimum": 0}
     ratio = {"type": "number", "minimum": 0}
     pair = _object(m1_id=identifier, m2_id=identifier)
     job = _object(job_id=identifier)
@@ -95,6 +96,60 @@ def schemas() -> list[dict]:
             "Compute terminal model instantaneous M1 mole fraction.",
             _object(f1=fraction, r1=ratio, r2=ratio),
             _object(F1=fraction),
+        ),
+        tool(
+            "balance",
+            "Check M1 mole balance using cumulative F and an absolute half-width per input.",
+            _object(f0=fraction, X=conversion, f1=fraction, F=fraction, tolerance=fraction),
+            _object(
+                residual={"type": "number"},
+                minimum_gap=fraction,
+                compatible={"type": "boolean"},
+                tolerance=fraction,
+            ),
+        ),
+        tool(
+            "target",
+            "Find the initial feed for a target cumulative M1 fraction in a closed binary batch.",
+            _object(target=conversion, X=conversion, r1=positive, r2=positive),
+            _object(
+                f0=fraction,
+                X=conversion,
+                f1=fraction,
+                F1=fraction,
+                F1_cumulative=fraction,
+                target=conversion,
+            ),
+        ),
+        tool(
+            "sequences",
+            "Estimate ordered dyads, triads and mean run lengths at a fixed current feed.",
+            _object(f1=conversion, r1=ratio, r2=ratio),
+            _object(
+                F1=fraction,
+                transition=_array(_array(fraction, 2, 2), 2, 2),
+                dyads=_object(**{k: fraction for k in ("11", "12", "21", "22")}),
+                triads=_object(**{a + b + c: fraction for a in "12" for b in "12" for c in "12"}),
+                mean_run=_array(positive, 2, 2),
+            ),
+        ),
+        tool(
+            "moments",
+            "Calculate molar mass averages (g/mol) from integrated relative mass per bin, not heights.",
+            _object(molar_mass=_array(positive, 10000), mass=_array(ratio, 10000)),
+            _object(Mn=positive, Mw=positive, Mz=positive, dispersity=positive),
+        ),
+        tool(
+            "timecourse",
+            "Interpolate time in minutes within strictly increasing conversion measurements.",
+            _object(
+                minutes=_array(ratio, 10000, 2),
+                conversion=_array(fraction, 10000, 2),
+                target=fraction,
+            ),
+            _object(
+                minutes=ratio, lower_minutes=ratio, upper_minutes=ratio, exact={"type": "boolean"}
+            ),
         ),
         tool(
             "drift",

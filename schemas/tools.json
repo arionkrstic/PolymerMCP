@@ -258,6 +258,563 @@
       }
     },
     {
+      "name": "poly_balance",
+      "description": "Check M1 mole balance using cumulative F and an absolute half-width per input.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "f0": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "X": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1
+          },
+          "f1": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "F": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "tolerance": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "f0",
+          "X",
+          "f1",
+          "F",
+          "tolerance"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "residual": {
+                "type": "number"
+              },
+              "minimum_gap": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "compatible": {
+                "type": "boolean"
+              },
+              "tolerance": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "residual",
+              "minimum_gap",
+              "compatible",
+              "tolerance"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "run_id",
+          "warnings",
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "poly_target",
+      "description": "Find the initial feed for a target cumulative M1 fraction in a closed binary batch.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1
+          },
+          "X": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1
+          },
+          "r1": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "r2": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "target",
+          "X",
+          "r1",
+          "r2"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "f0": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "X": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "exclusiveMaximum": 1
+              },
+              "f1": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "F1": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "F1_cumulative": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "target": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "exclusiveMaximum": 1
+              }
+            },
+            "required": [
+              "f0",
+              "X",
+              "f1",
+              "F1",
+              "F1_cumulative",
+              "target"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "run_id",
+          "warnings",
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "poly_sequences",
+      "description": "Estimate ordered dyads, triads and mean run lengths at a fixed current feed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "f1": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1
+          },
+          "r1": {
+            "type": "number",
+            "minimum": 0
+          },
+          "r2": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "f1",
+          "r1",
+          "r2"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "F1": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "transition": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "dyads": {
+                "type": "object",
+                "properties": {
+                  "11": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "12": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "21": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "22": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "required": [
+                  "11",
+                  "12",
+                  "21",
+                  "22"
+                ],
+                "additionalProperties": false
+              },
+              "triads": {
+                "type": "object",
+                "properties": {
+                  "111": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "112": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "121": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "122": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "211": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "212": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "221": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "222": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "required": [
+                  "111",
+                  "112",
+                  "121",
+                  "122",
+                  "211",
+                  "212",
+                  "221",
+                  "222"
+                ],
+                "additionalProperties": false
+              },
+              "mean_run": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "required": [
+              "F1",
+              "transition",
+              "dyads",
+              "triads",
+              "mean_run"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "run_id",
+          "warnings",
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "poly_moments",
+      "description": "Calculate molar mass averages (g/mol) from integrated relative mass per bin, not heights.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "molar_mass": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minItems": 1,
+            "maxItems": 10000
+          },
+          "mass": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0
+            },
+            "minItems": 1,
+            "maxItems": 10000
+          }
+        },
+        "required": [
+          "molar_mass",
+          "mass"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "Mn": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "Mw": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "Mz": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "dispersity": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "Mn",
+              "Mw",
+              "Mz",
+              "dispersity"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "run_id",
+          "warnings",
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "poly_timecourse",
+      "description": "Interpolate time in minutes within strictly increasing conversion measurements.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "minutes": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 10000
+          },
+          "conversion": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 2,
+            "maxItems": 10000
+          },
+          "target": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "minutes",
+          "conversion",
+          "target"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "minutes": {
+                "type": "number",
+                "minimum": 0
+              },
+              "lower_minutes": {
+                "type": "number",
+                "minimum": 0
+              },
+              "upper_minutes": {
+                "type": "number",
+                "minimum": 0
+              },
+              "exact": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "minutes",
+              "lower_minutes",
+              "upper_minutes",
+              "exact"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "run_id",
+          "warnings",
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "poly_drift",
       "description": "Integrate a closed binary batch versus total molar conversion.",
       "inputSchema": {

@@ -18,6 +18,18 @@ uv run --no-sync polymermcp demo --offline --project ../polymer-example --out ..
 
 The demo fits [15 synthetic observations](examples/synthetic.csv), predicts a held-out run and ranks eight choices. It adds an independently calculated observation, refits and replays the original analysis. Expect **r₁ ≈ 2 and r₂ ≈ 0.5**. Open `../polymer-report/report.html` to inspect the fit and residuals. Choose fresh folders for another demo. To try it without keeping any files, omit both `--project` and `--out`.
 
+### Try a single calculation
+
+What initial feed would give a polymer containing 40 mol% M1 at 60% conversion? For a closed binary batch with assumed ratios of 2 and 0.5, try:
+
+```sh
+uv run --no-sync polymermcp target --target 0.4 --X 0.6 --r1 2 --r2 0.5 --human
+```
+
+The model gives **31.09 mol% M1 in the initial feed**. At 60% conversion, the remaining feed contains 17.73 mol% M1 and newly formed polymer contains 30.12 mol% M1. The 40 mol% target applies to all the polymer formed so far.
+
+[Lab calculators](docs/calculators.md) also check material balance, estimate short sequences, summarize molar mass distributions and interpolate measured conversion curves. See [why the choice of starting feed matters](docs/feed-basis.md) in a published dataset.
+
 ### Revisit a fit
 
 List saved tables and fits, newest first. Replace `FIRST` with the original fit's job ID and `SECOND` with the refit's job ID.

@@ -47,6 +47,48 @@ def _summary(name: str, result: dict) -> list[str]:
             if accepted < 100:
                 lines.append("Too few draws for dependable intervals.")
         return lines
+    if name == "balance":
+        verdict = (
+            "Consistent within the supplied bounds."
+            if result["compatible"]
+            else "Outside the supplied bounds. Check feed basis, units and measurement errors."
+        )
+        return [
+            verdict,
+            (
+                f"M1 balance residual: {result['residual']:.6g}. "
+                f"Minimum gap: {result['minimum_gap']:.6g}."
+            ),
+        ]
+    if name == "target":
+        return [
+            f"Model estimate for initial M1 feed: {result['f0']:.6g} mole fraction.",
+            (
+                f"At X = {result['X']:.6g}: cumulative M1 {result['F1_cumulative']:.6g}, "
+                f"instantaneous M1 {result['F1']:.6g}, remaining feed M1 {result['f1']:.6g}."
+            ),
+        ]
+    if name == "sequences":
+        first, second = result["mean_run"]
+        return [
+            f"Fixed feed model. Mean run lengths: M1 {first:.6g}, M2 {second:.6g} units.",
+            "Ordered dyads: " + ", ".join(f"{k}: {v:.5g}" for k, v in result["dyads"].items()),
+            "Use --json for transition probabilities and triads.",
+        ]
+    if name == "moments":
+        return [
+            f"Mn {result['Mn']:.6g}, Mw {result['Mw']:.6g}, Mz {result['Mz']:.6g} g/mol.",
+            f"Dispersity: {result['dispersity']:.6g}.",
+        ]
+    if name == "timecourse":
+        if result["exact"]:
+            return [f"Conversion matches the sample at {result['minutes']:.6g} min."]
+        return [
+            (
+                f"Interpolated time: {result['minutes']:.6g} min "
+                f"(samples at {result['lower_minutes']:.6g} and {result['upper_minutes']:.6g} min)."
+            )
+        ]
     if name == "instant":
         return [f"Instantaneous M1 mole fraction: {result['F1']:.6g}"]
     if name in ("predict", "drift"):

@@ -58,6 +58,16 @@ def test_stdio(tmp_path):
             assert (
                 cli("instant", "--f1", "0.4", "--r1", "2", "--r2", "0.5")["result"]["F1"] == value
             )
+            check = await call("balance", f0=0.52, X=0.5, f1=0.3, F=0.7, tolerance=0.005)
+            assert not check["compatible"] and check["minimum_gap"] == pytest.approx(0.008)
+            target = await call("target", target=0.4, X=0.6, r1=1, r2=1)
+            assert target["f0"] == pytest.approx(0.4)
+            seq = await call("sequences", f1=0.5, r1=0, r2=0)
+            assert seq["triads"]["121"] == pytest.approx(0.5)
+            moments = await call("moments", molar_mass=[100, 200], mass=[1, 1])
+            assert moments["Mw"] == pytest.approx(150)
+            time = await call("timecourse", minutes=[1, 3], conversion=[0.1, 0.3], target=0.2)
+            assert time["minutes"] == pytest.approx(2)
             raw = await call(
                 "stage", request_id="stage", csv=csv, evidence="synthetic", standard=True
             )
