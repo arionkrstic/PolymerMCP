@@ -36,6 +36,7 @@ if sys.platform == "darwin" and os.uname().machine == "arm64":
 STEM = f"polymermcp-cp312-{PLATFORM}"
 ROOT_VAR = "POLYMERMCP_INSTALL_ROOT"
 MAX_BUNDLE = 1024**3
+MINIMUM_FREE_GIB = 5
 NUMBER = r"(?:0|[1-9][0-9]{0,8})"
 SEMVER = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-(?:alpha|beta|rc)\.{NUMBER})?")
 SHA256 = re.compile("[0-9a-f]{64}")
@@ -468,8 +469,10 @@ def _install(env, wheels, work):
 
 
 def _smoke(env, version, work):
+    # Keep the exact SemVer in state and proof refs; Python reports e.g. 0.1.0rc1.
+    expected = Version(version)
     result = _run(_cli(env, "--version"), work).decode().strip()
-    _require(result and Version(result.split()[-1]) == Version(version), "Wrong installed version")
+    _require(result and Version(result.split()[-1]) == expected, "Wrong installed version")
     for args in (("doctor", "--mcp", "--json"), ("demo", "--offline", "--json")):
         result = json.loads(_run(_cli(env, *args), work), object_pairs_hook=_unique_object)
         _require(
@@ -481,6 +484,13 @@ def _smoke(env, version, work):
             "Candidate smoke test failed",
             "smoke_failed",
         )
+        if args[0] == "doctor" and "version" in result:
+            reported = result["version"]
+            _require(
+                isinstance(reported, str) and Version(reported) == expected,
+                "Candidate smoke test reported a different version",
+                "smoke_failed",
+            )
 
 
 def _tree(env):
@@ -677,16 +687,34 @@ def _commit(root, state):
 
 
 def _result(root, status, current, target):
-    return {
+    repo_url = f"https://github.com/{REPO}"
+    tag = f"v{target}"
+    release_url = f"{repo_url}/releases/tag/{tag}"
+    result = {
         "status": status,
         "current": current,
         "target": target,
+        "tag": tag,
+        "package_version": str(Version(target)),
         "launcher": str(root / "launcher.py"),
         "repository": REPO,
-        "release_notes": f"https://github.com/{REPO}/releases/tag/v{target}",
-        "minimum_free_gib": 5,
+        "release_url": release_url,
+        "release_notes": release_url,
+        "platform": PLATFORM,
+        "requires_python": "CPython 3.12",
+        "minimum_free_gib": MINIMUM_FREE_GIB,
         "project_migration": "none; only project schema 1 is supported",
     }
+    if status in ("available", "verified"):
+        # Link to the diff without trusting release body text or fetching more metadata.
+        result["changes"] = {
+            "scope": "managed core environment",
+            "compare_url": f"{repo_url}/compare/v{current}...{tag}",
+            "rollback_version": current,
+        }
+    elif status == "current":
+        result["changes"] = {}
+    return result
 
 
 def _online(offline):
@@ -711,8 +739,8 @@ def _upgrade(root, previous, check, dry_run, version, channel):
             if check:
                 return _result(root, "available", current, target)
             _require(
-                shutil.disk_usage(root).free >= 5 * MAX_BUNDLE,
-                "Free at least 5 GiB of disk space before updating",
+                shutil.disk_usage(root).free >= MINIMUM_FREE_GIB * 1024**3,
+                f"Free at least {MINIMUM_FREE_GIB} GiB of disk space before updating",
                 "disk_space",
             )
             wheels = _fetch(work, target)
