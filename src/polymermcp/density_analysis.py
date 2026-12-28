@@ -168,8 +168,9 @@ def assess_density(runs: list[dict]) -> dict:
     duplicate seeds/packings and mismatches raise Problem.
 
     Require >=3 declared independent packings per size and >=2 sizes. In addition
-    to the four-block 1% drift/variation screens, flag within-block SD above 5%
-    of the absolute run mean, seed range above 1% of the absolute size mean, or
+    to the four-block 1% drift/variation screens, flag fitted end-to-end energy
+    change above three times the largest within-block SD, within-block SD above
+    5% of the absolute run mean, seed range above 1% of the absolute size mean, or
     absolute shift plus two combined seed SEs above 1% of the absolute smallest-
     system mean. These are heuristic guard bands, not confidence intervals.
     IDs do not prove independence. Passing establishes neither equilibration nor

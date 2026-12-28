@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import platform
 import re
 from collections.abc import Callable
@@ -248,6 +249,22 @@ def _metrics(errors: np.ndarray) -> dict:
     }
 
 
+def _physical(estimate: float) -> bool:
+    return 0 < estimate < math.inf
+
+
+def _add_up(a: float, b: float) -> float:
+    """Round toward +infinity only if the nearest float undershoots the exact sum."""
+    total = a + b
+    if math.fsum((a, b, -total)) > 0:
+        return math.nextafter(total, math.inf)
+    return total
+
+
+def _interval(estimate: float, radius: float) -> tuple[float, float]:
+    return -_add_up(-estimate, radius), _add_up(estimate, radius)
+
+
 def _calibrate(
     groups: list[list[int]], supported: np.ndarray, point: _Predictor, z: np.ndarray, y: np.ndarray
 ) -> dict:
@@ -256,9 +273,13 @@ def _calibrate(
     eligible = [(g, i) for g, group in enumerate(groups) for i in group if supported[i]]
     if eligible:
         ids = [i for _, i in eligible]
-        errors = np.abs(point(z[ids]) - y[ids])
-        for (g, _), error in zip(eligible, errors, strict=True):
-            maxima[g] = max(maxima.get(g, 0.0), float(error))
+        for (g, i), value in zip(eligible, point(z[ids]), strict=True):
+            if not _physical(value):
+                continue
+            # Round the score outward too: endpoint rounding alone cannot undo cancellation.
+            low, high = sorted((float(value), float(y[i])))
+            error = _add_up(high, -low)
+            maxima[g] = max(maxima.get(g, 0.0), error)
     scores = sorted(maxima.values())
     n = len(scores)
     rank = (9 * (n + 1) + 9) // 10
@@ -313,11 +334,12 @@ def train(rows: list[dict], seed: int = 1) -> Model:
     for name, values in estimates.items():
         baselines[name]["test"] = _metrics(values - y[test])
     issued = supported[test] & (radius is not None)
+    issued &= [_physical(value) for value in estimates[selected]]
     center, observed = estimates[selected][issued], y[test][issued]
     coverage = width = None
     if len(center):
         # Compare the actual inclusive endpoints: subtracting first can round differently.
-        lower, upper = center - radius, center + radius
+        lower, upper = np.array([_interval(float(value), radius) for value in center]).T
         coverage = float(np.mean((lower <= observed) & (observed <= upper)))
         width = float(np.mean(upper - lower))
     report = {
@@ -379,16 +401,19 @@ def predict(model: Model, rows: list[dict]) -> list[dict]:
                 reason = "insufficient_calibration"
             else:
                 estimate = float(model._point(np.array([descriptor.values]))[0])
-                results.append(
-                    {
-                        "material_id": material_id,
-                        "status": "ok",
-                        "unit": "K",
-                        "estimate": estimate,
-                        "lower90": estimate - model._radius,
-                        "upper90": estimate + model._radius,
-                    }
-                )
-                continue
+                if _physical(estimate):
+                    lower, upper = _interval(estimate, model._radius)
+                    results.append(
+                        {
+                            "material_id": material_id,
+                            "status": "ok",
+                            "unit": "K",
+                            "estimate": estimate,
+                            "lower90": lower,
+                            "upper90": upper,
+                        }
+                    )
+                    continue
+                reason = "invalid_estimate"
         results.append({"material_id": material_id, "status": "abstain", "reason": reason})
     return results

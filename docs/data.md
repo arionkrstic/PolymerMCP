@@ -34,7 +34,7 @@ Supply `K` or `degC`, a positive cycle number and heating rate in K/min. Tempera
 candidate_id,run_id,status,group,factors,responses,units,reason,detection_limit
 ```
 
-Statuses are `pending`, `completed`, `failed` or `censored`. Record an actual response for completed runs, the failure reason for failures and a detection limit for censored runs. Factors, responses and units are preserved as text. This import does not interpret instrument traces or train a model.
+Use a unique `run_id` for each experiment, including when appending rows. Replicates can share the candidate ID but need distinct run IDs. Statuses are `pending`, `completed`, `failed` or `censored`. Record an actual response for completed runs, the failure reason for failures and a detection limit for censored runs. Factors, responses and units are preserved as text. This import does not interpret instrument traces or train a model.
 
 ## Record a new observation
 

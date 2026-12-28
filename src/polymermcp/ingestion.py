@@ -142,6 +142,7 @@ def parse_csv(raw: bytes, fmt: str, *, standard: bool = False) -> dict:
         context: dict[str, Any] = {"format": fmt}
         seen: dict[str, tuple] = {}
         aliquots: dict[tuple[str, float], int] = {}
+        campaign_runs: dict[str, int] = {}
         while True:
             # csv.reader counts physical lines consumed, including quoted newlines.
             start = reader.line_num + 1
@@ -191,6 +192,10 @@ def parse_csv(raw: bytes, fmt: str, *, standard: bool = False) -> dict:
                     aliquots[aliquot] = start
                     rows.append(observation.model_dump())
                 else:
+                    if fmt == "campaign_v1":
+                        first = campaign_runs.setdefault(row["run_id"], start)
+                        if first != start:
+                            raise ValueError(f"Duplicate run_id from row {first}")
                     rows.append(measurement(fmt, row))
             except ValidationError as exc:
                 error = exc.errors()[0]

@@ -68,6 +68,7 @@ class _Replay(Campaign):
         super().__init__(**config)
         self.journal_id = journal_id
         self.issued: dict[int, dict] = {}
+        self.approvals: dict[str, list[int]] = {}
         self.rejected: list[str] = []
 
     def apply(self, revision: int, operation: str, args: dict, saved=_NEW) -> dict | int:
@@ -113,21 +114,46 @@ class _Replay(Campaign):
             if type(issued) is not int or _json(proposal) != _json(self.issued.get(issued)):
                 raise Problem("invalid_input", "Expected an unmodified proposal from this journal")
             self.reserve({k: v for k, v in proposal.items() if k not in ("journal_id", "revision")})
-            if operation == "reject":
+            key = proposal["candidate_id"]
+            if operation == "pending":
+                self.approvals.setdefault(key, []).append(revision)
+            else:
                 # reserve validates the review and invalidates every outstanding offer.
                 # Exclude this ID without inventing an observation or a distance anchor.
-                key = proposal["candidate_id"]
                 del self._pending[key]
                 self._ids.remove(key)
                 self.rejected.append(key)
-        elif operation == "record":
-            self.tell(**args, version=self._version)
-        elif operation == "release":
+        elif operation in ("record", "release"):
             key = _identifier(args["candidate_id"])
             if key not in self._pending:
                 raise Problem("invalid_input", "Expected a pending candidate")
-            del self._pending[key]
-            self._advance()
+            approvals = self.approvals[key]
+            if "reservation_revision" in args:
+                binding = args["reservation_revision"]
+                if type(binding) is not int:
+                    raise Problem(
+                        "invalid_input", "Expected an integer revision", ["reservation_revision"]
+                    )
+                if binding != approvals[-1]:
+                    raise Problem("stale", "Reservation has changed", ["reservation_revision"])
+            elif saved is _NEW and len(approvals) > 1:
+                # Legacy receipts lacked a binding, even after release and reapproval.
+                raise Problem(
+                    "invalid_input",
+                    "Supply reservation_revision from the pending approval",
+                    ["reservation_revision"],
+                )
+            if operation == "record":
+                self.tell(
+                    key,
+                    args["value"],
+                    unit=args["unit"],
+                    reviewer=args["reviewer"],
+                    version=self._version,
+                )
+            else:
+                del self._pending[key]
+                self._advance()
         else:
             raise Problem("corrupt", "Unknown journal operation")
         self.issued.clear()
@@ -139,6 +165,9 @@ class CampaignJournal:
 
     Each new request advances revision (including review-only proposals), not
     necessarily Campaign.version. Retry with identical arguments and request ID.
+    Keep the revision returned by pending() with the experiment. Pass it as
+    reservation_revision to record() or release(); only the first reservation
+    of a candidate allows omission. expected_revision tracks the journal instead.
     Supply a stable constraint_id for a fixed feasible predicate; it is checked
     over the entire rounded table on every open, never serialized or imported.
 
@@ -149,7 +178,7 @@ class CampaignJournal:
         # Only after human approval:
         r = j.pending(p, reviewer="sam", expected_revision=p["revision"], request_id="approve")
         j.record(p["candidate_id"], 0.42, unit=p["unit"], reviewer="sam",
-                 expected_revision=r, request_id="result")
+                 reservation_revision=r, expected_revision=r, request_id="result")
     """
 
     def __init__(
@@ -273,10 +302,13 @@ class CampaignJournal:
         return state, history, previous
 
     def snapshot(self) -> dict:
-        """Detached Campaign snapshot plus journal identity, revision and review state."""
+        """Detached journal state, including reservation_revision on each pending item."""
         with self._db() as db:
             state, history, _ = self._load(db)
-            return state.snapshot() | {
+            snapshot = state.snapshot()
+            for item in snapshot["pending"]:
+                item["reservation_revision"] = state.approvals[item["candidate_id"]][-1]
+            return snapshot | {
                 "journal_id": state.journal_id,
                 "revision": len(history),
                 "proposals": list(state.issued.values()),
@@ -288,11 +320,22 @@ class CampaignJournal:
         with self._db() as db:
             return self._load(db)[1]
 
-    def _submit(self, operation: str, expected_revision: int, request_id: str, **args):
+    def _submit(
+        self,
+        operation: str,
+        expected_revision: int,
+        request_id: str,
+        *,
+        reservation_revision: int | None = None,
+        **args,
+    ):
         # Use the same plain text for lookup, checksum and SQLite parameter binding.
         request_id = _identifier(request_id)
         if type(expected_revision) is not int or expected_revision < 0:
             raise Problem("invalid_input", "Expected a nonnegative integer revision")
+        # Keep omitted bindings byte-compatible with legacy requests for exact retries.
+        if reservation_revision is not None:
+            args["reservation_revision"] = reservation_revision
         request = _json(args)
         frozen = json.loads(request)
         # JSON stringifies integer mapping keys; never silently change a reviewed name.
@@ -340,24 +383,37 @@ class CampaignJournal:
         reviewer: str,
         expected_revision: int,
         request_id: str,
+        reservation_revision: int | None = None,
     ) -> int:
-        """Record one human-supplied result for a pending candidate."""
+        """Record one human-supplied result for the approved reservation."""
         return self._submit(
             "record",
             expected_revision,
             request_id,
             candidate_id=candidate_id,
+            reservation_revision=reservation_revision,
             value=value,
             unit=unit,
             reviewer=reviewer,
         )
 
     def release(
-        self, candidate_id: str, *, reviewer: str, expected_revision: int, request_id: str
+        self,
+        candidate_id: str,
+        *,
+        reviewer: str,
+        expected_revision: int,
+        request_id: str,
+        reservation_revision: int | None = None,
     ) -> int:
         """Cancel a reservation, returning its candidate to the free pool."""
         return self._submit(
-            "release", expected_revision, request_id, candidate_id=candidate_id, reviewer=reviewer
+            "release",
+            expected_revision,
+            request_id,
+            candidate_id=candidate_id,
+            reservation_revision=reservation_revision,
+            reviewer=reviewer,
         )
 
     def reject(

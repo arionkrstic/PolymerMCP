@@ -528,7 +528,7 @@ class Campaign:
                 raise Problem("invalid_input", "Expected a JSON proposal") from exc
             if offer is None or reviewed != json.dumps(offer, sort_keys=True) or proposal != offer:
                 raise Problem("invalid_input", "Not a current review proposal")
-            self._pending[offer["candidate_id"]] = offer
+            self._pending[offer["candidate_id"]] = offer | {"review_only": False}
             return self._advance()
 
     def tell(

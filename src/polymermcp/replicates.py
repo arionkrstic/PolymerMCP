@@ -11,7 +11,7 @@ _RUN_KEYS = {"chain_count", "protocol", *_OBSERVABLES}
 
 
 def _energy_stationarity(samples: list[float], tolerance: float) -> dict:
-    """Mirror the density screen, using mean absolute energy as the scale."""
+    """Apply the relative screens and check drift against within-block fluctuations."""
     n = len(samples)
     # Scale tiny traces up by an exact power of two to protect the denominator
     # from underflow without rounding signed samples before cancellation.
@@ -26,7 +26,11 @@ def _energy_stationarity(samples: list[float], tolerance: float) -> dict:
     center = (n - 1) / 2
     mean = fsum(values) / n
     slope = fsum((i - center) * (x - mean) for i, x in enumerate(values)) / (n * (n * n - 1) / 12)
-    drift = abs(slope) * (n - 1) / scale
+    fitted_change = abs(slope) * (n - 1)
+    drift = fitted_change / scale
+    # An arbitrary energy zero can dilute the relative drift. Require the fitted
+    # change to stay within three SDs of the noisiest block, not a standard error.
+    resolved_drift = fitted_change > 3 * max(deviations)
     return {
         "block_means_kj_mol": [ldexp(x, -shift) for x in means],
         "block_stddev_kj_mol": [ldexp(x, -shift) for x in deviations],
@@ -34,7 +38,7 @@ def _energy_stationarity(samples: list[float], tolerance: float) -> dict:
         "relative_stddev_range": variability,
         "relative_linear_drift": drift,
         "tolerance": tolerance,
-        "passed": max(spread, variability, drift) <= tolerance,
+        "passed": max(spread, variability, drift) <= tolerance and not resolved_drift,
     }
 
 
@@ -88,6 +92,7 @@ def compare_replicates(runs: list[dict]) -> dict:
 
     Each run gets the jobs.density_bundle four-block smoke screen for density and
     its analogue for energy, normalized by mean absolute energy (all-zero passes).
+    Fitted energy change exceeding three times the largest block SD also fails.
     Failed runs are flagged, not removed. Size statistics give each seed mean one
     vote. Differences are signed relative to the smallest count, with independent
     standard errors combined in quadrature. A singleton gets a diagnostic and null
