@@ -96,6 +96,7 @@ docs/inference.md:-
 docs/jobs.md:-
 docs/kinetics.md:-
 docs/library.md:-
+docs/monitor.md:-
 docs/precision.md:-
 docs/protocol.md:-
 docs/recipe.md:-
@@ -104,6 +105,7 @@ docs/server.md:-
 docs/setup.md:-
 docs/store.md:-
 docs/subset.md:-
+docs/trace.md:-
 docs/updater.md:-
 docs/validation.md:-
 docs/windows.md:-
@@ -131,6 +133,13 @@ src/polymermcp/audit.py:23 method _transaction
 src/polymermcp/audit.py:28 method check_links
 src/polymermcp/audit.py:49 function audit_project
 src/polymermcp/balance.py:9 function check_balance
+src/polymermcp/campaign_audit.py:31 function _require
+src/polymermcp/campaign_audit.py:36 function _identifier
+src/polymermcp/campaign_audit.py:40 function _label
+src/polymermcp/campaign_audit.py:45 function _revision
+src/polymermcp/campaign_audit.py:50 function _check_sequence
+src/polymermcp/campaign_audit.py:82 function _summarize
+src/polymermcp/campaign_audit.py:180 function summarize
 src/polymermcp/cli.py:22 class _JsonParser
 src/polymermcp/cli.py:23 method error
 src/polymermcp/cli.py:27 function parser
@@ -180,6 +189,10 @@ src/polymermcp/density_analysis.py:69 function _run_summary
 src/polymermcp/density_analysis.py:124 function _size_summary
 src/polymermcp/density_analysis.py:143 function _size_effect
 src/polymermcp/density_analysis.py:159 function assess_density
+src/polymermcp/density_trace.py:24 function _invalid
+src/polymermcp/density_trace.py:28 function _line
+src/polymermcp/density_trace.py:37 function _sampling
+src/polymermcp/density_trace.py:50 function parse_trace
 src/polymermcp/design.py:27 class _Point
 src/polymermcp/design.py:33 class _Design
 src/polymermcp/design.py:41 function _validate
@@ -1282,6 +1295,19 @@ tests/test_r2_library.py:213 function test_validate_all_backend_variants
 tests/test_r2_library.py:218 function test_backend_molecule_must_also_match
 tests/test_r2_library.py:223 function _inventory
 tests/test_r2_library.py:227 function test_real_optional_smoke_and_graph_oracle
+tests/test_r2_monitor.py:16 function campaign
+tests/test_r2_monitor.py:30 function review
+tests/test_r2_monitor.py:34 function reserve
+tests/test_r2_monitor.py:40 function test_does_not_open_paths
+tests/test_r2_monitor.py:48 function test_empty_and_review_only_use_one_history
+tests/test_r2_monitor.py:58 function read_then_advance
+tests/test_r2_monitor.py:75 function test_restart_lost_acknowledgements_and_distinct_offers
+tests/test_r2_monitor.py:109 function test_release_reapproval_stale_binding_and_rejection
+tests/test_r2_monitor.py:135 function test_best_in_receipt_order_not_proposal_order
+tests/test_r2_monitor.py:180 function test_inconsistent_receipts_fail_closed
+tests/test_r2_monitor.py:193 function test_broken_journal_checksum_is_not_a_partial_report
+tests/test_r2_monitor.py:204 function test_history_limit_is_not_silent_truncation
+tests/test_r2_monitor.py:215 function test_documented_example
 tests/test_r2_precision.py:14 function test_ideal_example_and_repeatability
 tests/test_r2_precision.py:29 function _oracle
 tests/test_r2_precision.py:37 function test_asymmetric_independent_finite_perturbations
@@ -1331,6 +1357,16 @@ tests/test_r2_subset.py:188 function test_invalid_grouping_endpoint_or_structure
 tests/test_r2_subset.py:192 function test_reject_mixed_forms_invalid_shares_and_provenance
 tests/test_r2_subset.py:206 function test_fixed_revision_required_even_when_manifest_matches
 tests/test_r2_subset.py:212 function test_strict_envelope_and_bounded_utf8_json
+tests/test_r2_trace.py:24 function trace
+tests/test_r2_trace.py:35 function parse
+tests/test_r2_trace.py:39 function test_documented_example_and_raw_identity
+tests/test_r2_trace.py:63 function test_alternate_units_exact_large_steps_and_paired_order
+tests/test_r2_trace.py:81 function test_inclusive_sample_and_observable_limits
+tests/test_r2_trace.py:91 function test_normalized_size_comparison_and_energy_drift
+tests/test_r2_trace.py:147 function test_reject_malformed_or_mixed_trace
+tests/test_r2_trace.py:171 function test_reject_invalid_input_and_incomplete_series
+tests/test_r2_trace.py:177 function test_oversized_input_rejected_before_header_parsing
+tests/test_r2_trace.py:197 function test_reject_invalid_arguments
 tests/test_ratio_oracle.py:12 function test_component_moles_and_refit_are_independent
 tests/test_ratio_oracle.py:13 function forbidden
 tests/test_ratio_oracle.py:36 function test_component_moles_preserves_tiny_conversion
