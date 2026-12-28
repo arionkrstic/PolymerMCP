@@ -137,4 +137,6 @@ jobs:
             gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$asset" > "roundtrip/${file##*/}"
           done
           diff -qr assets roundtrip
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
           gh release edit "$tag" --draft=false --prerelease="$PREVIEW"
