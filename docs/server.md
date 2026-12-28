@@ -25,6 +25,8 @@ underscores or hyphens. Extension results are objects and may contain additional
 | --- | --- | --- |
 | `poly_capabilities` | `{}` | Inspect capabilities; package discovery alone does not establish backend readiness. |
 | `poly_stage` | `request_id`, `csv`, `evidence`, `standard` | Send nonempty inline CSV (≤4 MiB UTF-8), `measured`, `synthetic` or `simulated` evidence, and a boolean flag meaning dF is a standard uncertainty. Pass the returned `artifact_id` and `manifest_id` to `poly_ingest` with its format and a new request ID. |
+| `poly_history` | Optional `limit`, `offset` | Page through tables and fits, newest first. Continue at `next_offset` until it is null. |
+| `poly_describe` | `table_id` | Inspect coverage and evidence before choosing a weighting. |
 | `poly_result` | `job_id` | Read results after polling `poly_job`. |
 | `poly_information` | `job_id`, `grid` | Supply 1–200 objects such as `{"f0":0.4,"X":0.3,"dF":0.02}`. Use molar fractions: `0 ≤ f0 ≤ 1`, `0 < X < 1`, `dF > 0`. |
 | `poly_lookup` | `evidence`, `limit`, optional `offset`, `conditions`, `material_id`, `endpoint` | Table IDs for matching records. Material filter refers to the sample ID. Follow `next_offset` even on empty filtered pages. |
@@ -33,6 +35,8 @@ underscores or hyphens. Extension results are objects and may contain additional
 | `poly_export` | `request_id`, `job_id` | Export within the project, without choosing a destination path. |
 | `poly_replay` | `job_id` | Request replay from the recorded job. |
 | `poly_artifact` | `artifact_id` | Read an artifact through the tool interface. |
+
+`poly_information` uses all accepted draws. If (observations + candidates) × (1 + accepted draws) exceeds 1,000,000, use a smaller grid. Oversized requests fail rather than silently discarding draws. For `poly_result`, check the outer warnings as well as the stored fit. A narrow or collapsed bootstrap interval does not imply exact ratios.
 
 `tools/call` forwards the full `poly_*` name and validated arguments to
 `service.call(project, name, args)`. The service supplies the complete

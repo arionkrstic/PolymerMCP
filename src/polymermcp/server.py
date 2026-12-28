@@ -139,6 +139,22 @@ def schemas() -> list[dict]:
             _object(run_id=identifier),
             _object(manifest_id=identifier, parents=artifacts, artifacts=artifacts),
         ),
+        tool(
+            "history",
+            "Find recent table and fit identifiers. Job state describes execution, not fit quality.",
+            {
+                **_object(
+                    limit=_integer(100),
+                    offset={"type": "integer", "minimum": 0, "maximum": 2147483647},
+                ),
+                "required": [],
+            },
+        ),
+        tool(
+            "describe",
+            "Inspect table coverage, evidence and uncertainty declaration.",
+            _object(table_id=identifier),
+        ),
         tool("capabilities", "Inspect capabilities of the current environment.", _object()),
         tool(
             "stage",
@@ -186,7 +202,7 @@ def schemas() -> list[dict]:
         ),
         tool(
             "information",
-            "Evaluate information at candidate feed, conversion and uncertainty points.",
+            "Rank approved points using all accepted draws. Limit: 1,000,000 row and candidate evaluations.",
             _object(
                 job_id=identifier,
                 grid=_array(
@@ -235,15 +251,58 @@ def _server(project: Path) -> Server:
     async def list_tools() -> list[types.Tool]:
         return list(registry.values())
 
-    # Validate here rather than echoing SDK validation messages containing raw CSV or results.
+    def validate_arguments(schema: dict, arguments: dict) -> None:
+        error = next(Draft202012Validator(schema).iter_errors(arguments), None)
+        if error is None:
+            return
+
+        # Validator messages can include raw CSV and unknown keys. Only follow declared fields.
+        path = ""
+        for part in error.path:
+            if isinstance(part, int) and "items" in schema:
+                schema = schema["items"]
+                path += f"[{part}]"
+            elif part in schema.get("properties", {}):
+                schema = schema["properties"][part]
+                path = f"{path}.{part}" if path else part
+            else:
+                raise Problem("validation", "Arguments do not match the tool schema")
+
+        if error.validator == "required":
+            missing = next(key for key in schema["required"] if key not in error.instance)
+            path = f"{path}.{missing}" if path else missing
+            message = "This field is required"
+        elif error.validator == "additionalProperties":
+            message = "Remove unrecognized fields"
+        elif "enum" in schema:
+            message = "Choose one of: " + ", ".join(schema["enum"])
+        elif schema["type"] in ("integer", "number"):
+            message = "Use an integer" if schema["type"] == "integer" else "Use a number"
+            if "maximum" in schema:
+                message += f" from {schema['minimum']} to {schema['maximum']} (inclusive)"
+            elif "minimum" in schema:
+                message += f" greater than or equal to {schema['minimum']}"
+            elif "exclusiveMinimum" in schema:
+                message += f" greater than {schema['exclusiveMinimum']}"
+                if "exclusiveMaximum" in schema:
+                    message += f" and less than {schema['exclusiveMaximum']}"
+        elif error.validator in ("minItems", "maxItems"):
+            message = f"Provide {schema['minItems']} to {schema['maxItems']} items"
+        elif error.validator in ("minLength", "maxLength"):
+            message = f"Use {schema['minLength']} to {schema['maxLength']} characters"
+        elif error.validator == "pattern":
+            message = "Invalid identifier"
+        else:
+            message = f"Use a value of type {schema['type']}"
+        raise Problem("validation", message, [path] if path else [])
+
     @app.call_tool(validate_input=False)
     async def call_tool(name: str, arguments: dict) -> types.CallToolResult:
         try:
             tool = registry.get(name)
             if tool is None:
                 raise Problem("unknown_tool", "Tool is not available")
-            if not Draft202012Validator(tool.inputSchema).is_valid(arguments):
-                raise Problem("validation", "Arguments do not match the tool schema")
+            validate_arguments(tool.inputSchema, arguments)
             for field, value in arguments.items():
                 spec = tool.inputSchema["properties"][field]
                 # Python's `$` also matches before a trailing newline.

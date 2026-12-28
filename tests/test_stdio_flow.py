@@ -62,6 +62,9 @@ def test_stdio(tmp_path):
                 "stage", request_id="stage", csv=csv, evidence="synthetic", standard=True
             )
             table = await call("ingest", request_id="table", format="iupac_v1", **raw)
+            info = await call("describe", table_id=table["table_id"])
+            assert info == cli("describe", table["table_id"])["result"]
+            assert info["rows"] == 15 and info["standard"] is True
             params_fit = {
                 "request_id": "fit",
                 "table_id": table["table_id"],
@@ -78,6 +81,8 @@ def test_stdio(tmp_path):
                     break
                 await asyncio.sleep(0.2)
             assert state["state"] == "succeeded", state
+            history = await call("history", limit=1)
+            assert history["items"][0]["job_id"] == job
             result = await call("result", job_id=job)
             assert result == cli("result", job)["result"]
             for key in ("r1", "r2", "diagnostics", "points"):

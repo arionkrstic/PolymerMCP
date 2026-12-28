@@ -47,6 +47,12 @@ def _validate[T: Record](model: type[T], **fields) -> T:
         raise Problem("invalid_input", "Number outside representable range") from exc
 
 
+def _check_real(value, field):
+    # Strict float validation can still call NumPy's lossy __float__ conversion.
+    if isinstance(value, (np.generic, np.ndarray)) and value.dtype.kind not in "iuf":
+        raise Problem("invalid_input", "Expected a real number", [field])
+
+
 def _predictions(f, x, ratios):
     """Differentiate the whole paired vector, never crossing a zero ratio."""
     prediction = cumulative_many(f, x, *ratios)
@@ -115,6 +121,12 @@ def _scores(f, x, sd, n, ratios):
 
 def information(rows: list[dict], r1: float, r2: float, grid: list[dict], draws=None) -> list[dict]:
     """Rank single additional measurements; see docs/design.md for singular/draw semantics."""
+    for name, batch in (("rows", rows), ("grid", grid)):
+        if not isinstance(batch, list):
+            continue  # Let _Design report malformed containers.
+        for i, point in enumerate(batch):
+            if isinstance(point, dict):
+                _check_real(point.get("dF"), f"{name}.{i}.dF")
     if isinstance(draws, np.ndarray):
         draws = draws.tolist()
     data = _validate(_Design, rows=rows, r1=r1, r2=r2, grid=grid, draws=draws)
@@ -461,12 +473,13 @@ class Campaign:
             if key in self._pending or key in self._completed:
                 raise Problem("duplicate", "Candidate already reserved or completed")
             offer = self._offers.get(preset)
-            # Plain dict equality conflates booleans and numeric settings.
+            # Dict equality conflates booleans and numbers; JSON stringifies integer keys.
+            # Require both comparisons to match the reviewed offer.
             try:
                 reviewed = json.dumps(proposal, sort_keys=True, allow_nan=False)
             except (TypeError, ValueError) as exc:
                 raise Problem("invalid_input", "Expected a JSON proposal") from exc
-            if offer is None or reviewed != json.dumps(offer, sort_keys=True):
+            if offer is None or reviewed != json.dumps(offer, sort_keys=True) or proposal != offer:
                 raise Problem("invalid_input", "Not a current review proposal")
             self._pending[offer["candidate_id"]] = offer
             return self._advance()
@@ -475,6 +488,7 @@ class Campaign:
         self, candidate_id: str, value: float, *, unit: str, reviewer: str, version: int
     ) -> int:
         """Record a human-supplied measurement against a pending reservation."""
+        _check_real(value, "value")
         m = _validate(
             _Measurement,
             candidate_id=candidate_id,

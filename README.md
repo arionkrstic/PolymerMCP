@@ -13,12 +13,21 @@ git clone https://github.com/arionkrstic/PolymerMCP.git
 cd PolymerMCP
 uv sync --locked --no-dev --python 3.12
 uv run --no-sync polymermcp doctor --mcp
-uv run --no-sync polymermcp demo --offline --project ../polymer-example
+uv run --no-sync polymermcp demo --offline --project ../polymer-example --out ../polymer-report
 ```
 
-The demo fits [15 synthetic observations](examples/synthetic.csv), predicts a held-out run and ranks eight choices. It adds an independently calculated observation, refits and replays the original analysis. Expect **r₁ ≈ 2 and r₂ ≈ 0.5**. Use a new project name each time. Omit `--project` for a temporary run.
+The demo fits [15 synthetic observations](examples/synthetic.csv), predicts a held-out run and ranks eight choices. It adds an independently calculated observation, refits and replays the original analysis. Expect **r₁ ≈ 2 and r₂ ≈ 0.5**. Open `../polymer-report/report.html` to inspect the fit and residuals. Choose fresh folders for another demo. To try it without keeping any files, omit both `--project` and `--out`.
 
-To keep a report, run the printed export command with `uv run --no-sync` in front. Open `report/report.html` locally. Add `--json` to the demo to see the job IDs, prediction and expected information gain.
+### Revisit a fit
+
+List saved tables and fits, newest first. Replace `FIRST` with the original fit's job ID and `SECOND` with the refit's job ID.
+
+```sh
+uv run --no-sync polymermcp history --project ../polymer-example
+uv run --no-sync polymermcp compare FIRST SECOND --project ../polymer-example
+```
+
+Comparison replays both fits and checks that they used compatible settings and related data. A change in a ratio alone doesn't establish an improvement. Add `--json` for full precision or `--human` for a short summary when redirecting output.
 
 To check stored records and files, run `uv run --no-sync polymermcp audit --project ../polymer-example`.
 
@@ -34,10 +43,12 @@ uv run --no-sync polymermcp ingest examples/synthetic.csv --dry-run --standard
 uv run --no-sync polymermcp ingest examples/synthetic.csv --project ../study --standard --evidence synthetic
 ```
 
-Use the returned `result.table_id` for `TABLE`. Then use `result.job_id` from the fit for `JOB`:
+Replace `TABLE` with the imported table ID and `JOB` with the job ID from `fit`. The holdout check leaves all of group `g3` out of training, then compares its prediction error with using the initial feed alone.
 
 ```sh
+uv run --no-sync polymermcp describe TABLE --project ../study
 uv run --no-sync polymermcp fit TABLE --project ../study --weighting inverse_variance --bootstrap 200 --seed 1
+uv run --no-sync polymermcp holdout TABLE --group g3 --project ../study --weighting inverse_variance --bootstrap 200 --seed 1
 uv run --no-sync polymermcp predict JOB --project ../study --f0 0.2 --X 0.2
 uv run --no-sync polymermcp suggest JOB --project ../study --grid examples/grid.json
 uv run --no-sync polymermcp export JOB --project ../study --out study-report

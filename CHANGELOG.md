@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Find past imports and fits with `history`, replay and compare related fits with `compare`, and test predictions against whole groups with `holdout`.
+- Save a report directly from `demo --out`. Inspect residuals by conversion and see why a bootstrap interval was withheld.
+- Check table coverage and weighting with `describe`, `poly_describe` and `poly_history`. MCP reports the invalid field without repeating private values.
+- Rank the next measurement using all accepted bootstrap draws. Reject oversized calculations explicitly instead of silently keeping only the first 100.
+- Keep exported reports separate from the project database and handle Unicode destinations on Windows.
+- Clearer terminal summaries and CSV errors, stronger checks on campaign reservations, screening splits and recovery of interrupted jobs.
+
 - Local CLI, Python functions and stdio tools for terminal-model analysis, diagnostics, experiment ranking and replay.
 - Validated CSV profiles, immutable project revisions, backup and restore, scoped artifacts and durable fit jobs.
 - Native packaging checks, offline examples and a managed updater under test.

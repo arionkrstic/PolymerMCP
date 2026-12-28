@@ -77,6 +77,7 @@ def test_paired_group_draws_predict_mean_only(rows):
     json.dumps(report, allow_nan=False)
     assert report["counts"]["bootstrap_predicted"] == len(fitted["draws"]) == 8
     assert "mean composition" in " ".join(report["limitations"])
+    assert "few_bootstrap_draws" in report["fit"]["warnings"]
     hits = []
     for point in report["points"]:
         values = [
@@ -176,3 +177,9 @@ def test_reject_inconclusive_training_fit_and_propagate_cancellation(rows):
     with pytest.raises(Problem) as err:
         validate_holdout(rows, groups=["g2"], cancelled=lambda: True)
     assert err.value.detail["code"] == "cancelled"
+
+
+def test_exact_synthetic_draws_do_not_imply_zero_coverage(rows):
+    report = validate_holdout(rows, groups=["g2"], weighting="inverse_variance", bootstrap=12)
+    assert report["metrics"]["mean_coverage_95"] is None
+    assert "negligible" in " ".join(report["limitations"])

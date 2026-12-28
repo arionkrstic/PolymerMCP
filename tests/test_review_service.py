@@ -208,3 +208,70 @@ def test_replay_checks_source_bytes_of_prior_revision(root):
     with pytest.raises(Problem) as exc:
         call(root, "poly_replay", job)
     assert exc.value.detail["code"] == "corrupt"
+
+
+def test_no_silent_draw_truncation(root):
+    raw = CSV.replace("0.17494221876386", "0.19494221876386").replace(
+        "0.45162476716528", "0.43962476716528"
+    )
+    table = ingest(root, "table", stage(root, "source", raw))
+    params = dict(request(table), bootstrap=120, weighting="uniform")
+    job = call(root, "fit", params, background=False)["result"]["job_id"]
+    grid = [{"f0": 0.2, "X": 0.2, "dF": 0.01}, {"f0": 0.8, "X": 0.2, "dF": 0.006429}]
+    result = call(root, "information", {"job_id": job, "grid": grid})["result"]
+    assert result["ranked"][0]["robustness"]["draw_count"] == 120
+    assert result["ranked"][0]["f0"] == 0.8
+
+
+def test_inputs_and_resampling_warning(root):
+    table = ingest(root, "table", stage(root, "source", CSV))
+    job = call(root, "fit", request(table), background=False)["result"]["job_id"]
+    result = call(root, "result", {"job_id": job})
+    assert "few_bootstrap_draws" in result["warnings"]
+    assert "collapsed_bootstrap" in result["warnings"]
+    assert call(root, "describe", {"table_id": table})["result"]["standard"] is True
+
+
+def test_reject_table_divergent_from_its_csv(root):
+    p = Project(root)
+    table = p.get(ingest(root, "table", stage(root, "source", CSV)))
+    table["data"]["rows"][0]["F"] += 0.01
+    p.put("table", table["data"], parents=table["parents"], evidence="synthetic")
+    with pytest.raises(Problem, match="source"):
+        call(root, "lookup", {"evidence": "synthetic", "endpoint": "F"})
+
+
+def test_ambiguous_aliquot(root):
+    raw = CSV.rstrip() + "\nrun1,g1,A,B,standard,0.1,0.1,0.2,0.01\n"
+    with pytest.raises(Problem) as exc:
+        ingest(root, "table", stage(root, "source", raw))
+    assert any("Duplicate" in field and "17" in field for field in exc.value.detail["fields"])
+
+
+def test_queue_request_must_match_payload(root):
+    from polymermcp.history import recent
+
+    queue = Queue(root)
+    project = Project(root)
+    table = ingest(root, "table", stage(root, "source", CSV))
+    payload = {"table_id": table, "evidence": "synthetic"}
+    rid = project.put("fit_request", payload, parents=[table])
+    with pytest.raises(Problem):
+        queue.submit("fit", dict(payload, request="other"), rid)
+    queue.submit("fit", dict(payload, request=rid), rid)
+    with queue._db(write=True) as db:
+        db.execute("UPDATE jobs SET payload='{}' WHERE request_id=?", (rid,))
+    with pytest.raises(Problem):
+        recent(root)
+
+
+def test_failed_campaign_has_no_measured_response(root):
+    raw = (
+        "candidate_id,run_id,status,group,factors,responses,units,reason,detection_limit\n"
+        "a,r1,failed,g,x,0,K,interrupted,\n"
+    )
+    source = stage(root, "source", raw, "measured")
+    call(root, "ingest", dict(request_id="campaign", format="campaign_v1", **source))
+    assert not call(root, "lookup", {"evidence": "measured", "endpoint": "responses"})["result"][
+        "records"
+    ]

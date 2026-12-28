@@ -1,6 +1,7 @@
 """Operator CLI. No implicit package changes, network lookups or instrument commands."""
 
 import argparse
+import io
 import json
 import os
 import sys
@@ -24,18 +25,50 @@ class _JsonParser(argparse.ArgumentParser):
 def parser(parser_class=argparse.ArgumentParser):
     p = parser_class(
         prog="polymermcp",
-        description="Analyze a closed binary batch locally. Add --project DIR and --json to any command.",
+        description="Analyze a closed binary batch locally. Select a project with --project DIR. "
+        "Use --json for scripts or --human for summaries.",
+        epilog="Try polymermcp demo --offline --project example --out report",
         allow_abbrev=False,
     )
     p.add_argument("--version", action="version", version="PolymerMCP " + __version__)
-    sub = p.add_subparsers(dest="command", required=True)
+    sub = p.add_subparsers(dest="command", required=True, title="Commands", metavar="COMMAND")
 
     def command(name, help):
-        return sub.add_parser(name, help=help, allow_abbrev=False)
+        return sub.add_parser(
+            name,
+            help=help,
+            description=help,
+            allow_abbrev=False,
+            epilog="Use --project DIR for a saved project. Choose --human or --json for output.",
+        )
 
     c = command("template", "Start a CSV from a synthetic example")
     c.add_argument("profile", help="iupac_v1, sec_v1, dsc_v1 or campaign_v1")
     c.add_argument("--out", type=Path, help="Write a new CSV file instead of printing it")
+
+    def fit_options(c):
+        c.add_argument("table_id")
+        c.add_argument("--weighting", choices=["uniform", "inverse_variance"], default="uniform")
+        c.add_argument("--bootstrap", type=int, default=20)
+        c.add_argument("--seed", type=int, default=1)
+
+    c = command("history", "Find saved tables and fit jobs, newest first")
+    c.add_argument("--limit", type=int, default=20, help="Number of entries to show")
+    c.add_argument("--offset", type=int, default=0, help="Number of entries to skip")
+    c = command("compare", "Compare two related fits in order, before and after")
+    c.add_argument("first", help="Original job ID")
+    c.add_argument("second", help="Job ID after refitting")
+    c = command("describe", "Check a table's coverage and uncertainty before fitting")
+    c.add_argument("table_id")
+    c = command("holdout", "Score predictions on whole groups excluded from fitting")
+    fit_options(c)
+    c.add_argument(
+        "--group",
+        dest="groups",
+        action="append",
+        required=True,
+        help="Test group ID. Repeat to exclude multiple groups and their feeds.",
+    )
     command("audit", "Check project records and files without changing them")
     c = command("screen", "Screen glass transition temperatures from local JSON data")
     c.add_argument("training", type=Path)
@@ -45,9 +78,9 @@ def parser(parser_class=argparse.ArgumentParser):
         "--mcp", action="store_true", help="Test an isolated stdio server with the official client"
     )
     command("init", "Create a project without replacing existing data")
-    command("demo", "Run the synthetic workflow in a new project").add_argument(
-        "--offline", action="store_true", required=True
-    )
+    c = command("demo", "Run the synthetic workflow in a new project")
+    c.add_argument("--offline", action="store_true", required=True)
+    c.add_argument("--out", type=Path, help="Save the report in a new folder alongside --project")
     command("register", "Register a JSON material description").add_argument("file", type=Path)
     for name in ("stage", "ingest"):
         c = command(
@@ -73,10 +106,7 @@ def parser(parser_class=argparse.ArgumentParser):
             c.add_argument("--X", type=float, nargs="+", required=True)
             c.add_argument("--pair", nargs=2, default=["M1", "M2"])
     c = command("fit", "Fit reactivity ratios from cumulative composition")
-    c.add_argument("table_id")
-    c.add_argument("--weighting", choices=["uniform", "inverse_variance"], default="uniform")
-    c.add_argument("--bootstrap", type=int, default=20)
-    c.add_argument("--seed", type=int, default=1)
+    fit_options(c)
     c.add_argument("--background", action="store_true")
     for name, help in {
         "job": "Check job progress",
@@ -149,6 +179,15 @@ def _reserve_output(out: Path, cleanup: ExitStack) -> None:
         raise Problem("invalid_input", f"Choose a new directory for --out: {exc}") from exc
 
 
+def _save_report(p: Project, report: dict, out: Path, cleanup: ExitStack) -> None:
+    for name in ("report.html", "manifest.json", "points.csv"):
+        path = out / name
+        with path.open("xb") as stream:
+            cleanup.callback(path.unlink)
+            stream.write(p.read(report["artifacts"][name]))
+    cleanup.pop_all()
+
+
 def dispatch(project: Path | None, op: str, a: dict):
     from .service import call, work
 
@@ -162,6 +201,18 @@ def dispatch(project: Path | None, op: str, a: dict):
         with a["out"].open("xb") as destination:
             destination.write(csv.encode("utf-8"))
         return {"file": str(a["out"]), "evidence": "synthetic"}
+    if op == "history":
+        from .history import recent
+
+        return recent(root, **a)
+    if op == "compare":
+        from .comparison import compare
+
+        return compare(root, **a)
+    if op == "holdout":
+        from .service import holdout
+
+        return holdout(root, **a)
     if op == "audit":
         from .audit import audit_project
 
@@ -195,6 +246,18 @@ def dispatch(project: Path | None, op: str, a: dict):
     if op == "demo":
         from .demo import demo
 
+        if out := a.get("out"):
+            if (
+                not project
+                or out.resolve().is_relative_to(root.resolve())
+                or root.resolve().is_relative_to(out.resolve())
+            ):
+                raise Problem("invalid_input", "Choose --project and a separate --out folder")
+            with ExitStack() as cleanup:
+                _reserve_output(out, cleanup)
+                data = demo(root)
+                _save_report(Project(root), data["report"], out, cleanup)
+                return {**data, "report_path": str(out / "report.html")}
         if project:
             return demo(root)
         with tempfile.TemporaryDirectory() as tmp:
@@ -268,12 +331,7 @@ def dispatch(project: Path | None, op: str, a: dict):
         with ExitStack() as cleanup:
             _reserve_output(out, cleanup)
             data = call(root, op, a, background=False)
-            for name, art in data["result"]["artifacts"].items():
-                path = out / name
-                with path.open("xb") as stream:
-                    cleanup.callback(path.unlink)
-                    stream.write(p.read(art))
-            cleanup.pop_all()
+            _save_report(p, data["result"], out, cleanup)
             return data
     bg = a.pop("background", False)
     data = call(root, op, a, background=bg)
@@ -293,6 +351,89 @@ def dispatch(project: Path | None, op: str, a: dict):
     return data
 
 
+def _summary(name: str, data: dict, offset: int = 0) -> str | None:
+    if name == "describe":
+        info = data["result"]
+        rows = info["rows"]
+        lines = [f"{rows} row{'s' if rows != 1 else ''} ({info['evidence']}, {info['format']})"]
+        if "groups" in info:
+            lines.extend(
+                [
+                    f"Runs: {info['runs']}    Groups: {info['groups']}",
+                    "Initial feed: {} to {}".format(*info["f0_range"]),
+                    "Conversion: {} to {}".format(*info["X_range"]),
+                ]
+            )
+            if info["eligible_inverse_variance"]:
+                lines.append("Standard uncertainties supplied for every row.")
+            elif not info["standard"]:
+                lines.append("Standard uncertainties weren't declared. Use uniform weighting.")
+            else:
+                lines.append(f"Missing uncertainties: {info['missing_dF']}. Use uniform weighting.")
+        elif "samples" in info:
+            lines.append(f"Samples: {info['samples']}")
+            for field in ("methods", "criteria"):
+                if field in info:
+                    lines.append(f"{field.capitalize()}: {info[field]}")
+        else:
+            lines.extend(
+                f"{status.capitalize()}: {n}" for status, n in info["status_counts"].items()
+            )
+        return "\n".join(lines)
+    if name == "history":
+        lines = []
+        for entry in data["items"]:
+            if entry["type"] == "import":
+                lines.append(f"Table {entry['table_id']} ({entry['evidence']})")
+            else:
+                job = entry.get("job_id", "not submitted")
+                lines.append(
+                    f"Fit {job} ({entry.get('state', 'no job')}, {entry['evidence']})"
+                    f"\n    Table {entry['table_id']}"
+                )
+        if data["next_offset"] is not None:
+            lines.append(f"For more, add --offset {data['next_offset']}")
+        if offset and not lines:
+            return "No more entries. Omit --offset to return to the newest entries."
+        return "\n".join(lines) or "No entries here. Use polymermcp ingest to import a table."
+    from .presentation import summarize, warning_lines
+
+    if name == "compare":
+        lines = [f"Fit changes ({data['evidence']} inputs, second minus first)"]
+        for ratio in ("r1", "r2"):
+            first, second = (f"{data[k][ratio]:.6g}" for k in ("first", "second"))
+            if first == second:
+                lines.append(f"{ratio}: {first} (unchanged at displayed precision)")
+            else:
+                lines.append(f"{ratio}: {first} to {second} ({data['delta'][ratio]:+.4g})")
+        lines.append("These changes alone don't establish an improvement.")
+        return "\n".join(
+            lines + warning_lines(w for w in data["warnings"] if w != "descriptive_only")
+        )
+    if name == "holdout":
+        counts, metrics = data["counts"], data["metrics"]
+        groups = counts["test_groups"]
+        rows = counts["test_rows"]
+        samples = (
+            f"{rows} row{'s' if rows != 1 else ''} from {groups} group{'s' if groups != 1 else ''}"
+        )
+        lines = [
+            f"Held out {samples} ({data['evidence']} inputs).",
+            (
+                f"Mean absolute error in mole fraction: {metrics['mae']:.5g} "
+                f"(feed alone: {metrics['baseline_mae']:.5g})"
+            ),
+            f"Bias (predicted minus observed): {metrics['bias']:+.5g}",
+        ]
+        lines.extend(
+            note
+            for note in data["limitations"]
+            if note.startswith(("Pure feed", "Coverage unavailable"))
+        )
+        return "\n".join(lines + warning_lines(data["fit"]["warnings"]))
+    return summarize(name, data)
+
+
 def main() -> int:
     for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ.setdefault(k, "1")
@@ -301,13 +442,18 @@ def main() -> int:
     parser_class = _JsonParser if json_mode else argparse.ArgumentParser
     common = parser_class(add_help=False, allow_abbrev=False)
     common.add_argument("--project", type=Path)
-    common.add_argument("--json", action="store_true")
+    output = common.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true")
+    output.add_argument("--human", action="store_true")
     job_id = None
     try:
         options, rest = common.parse_known_args()
         args = vars(parser(parser_class).parse_args(rest))
         name = args.pop("command")
         job_id = args.get("job_id")
+        if name != "serve" and isinstance(sys.stdout, io.TextIOWrapper) and not sys.stdout.isatty():
+            # Windows pipes may default to a code page that cannot represent the saved path.
+            sys.stdout.reconfigure(encoding="utf-8")
         data = dispatch(options.project, name, args)
         if data is None:
             return 0
@@ -315,7 +461,9 @@ def main() -> int:
             print(
                 f"Synthetic example: r1 = {data['r1']:.6g}, r2 = {data['r2']:.6g}. Replay matched."
             )
-            if options.project:
+            if "report_path" in data:
+                print("Open", data["report_path"])
+            elif options.project:
                 print(
                     "Export the refit with:",
                     f'polymermcp export {data["refit_job"]} --project "{options.project}" --out report',
@@ -327,7 +475,10 @@ def main() -> int:
         elif not options.json and name == "doctor":
             print(f"PolymerMCP {__version__} is ready. Try polymermcp demo --offline")
         else:
-            print(json.dumps(data, indent=None if options.json else 2, allow_nan=False))
+            summary = None
+            if not options.json and (options.human or sys.stdout.isatty()):
+                summary = _summary(name, data, args.get("offset", 0))
+            print(summary or json.dumps(data, indent=None if options.json else 2, allow_nan=False))
         return 1 if name == "replay" and not data["result"]["matched"] else 0
     except (ValueError, KeyError, OSError, TypeError, ImportError, OverflowError) as exc:
         if isinstance(exc, Problem):

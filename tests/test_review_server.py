@@ -92,15 +92,24 @@ def test_job_and_artifact_limits(tmp_path):
     project = Project(tmp_path, create=True)
     queue = Queue(tmp_path)
     table = project.put("table", {}, evidence="synthetic")
-    payload = {"table_id": table}
-    request = project.put("fit_request", payload, parents=[table], evidence="synthetic")
-    payload["request"] = request
-    job = queue.submit("fit", payload, request)
+
+    def enqueue(seed):
+        payload = {"table_id": table, "seed": seed}
+        request = project.put("fit_request", payload, parents=[table], evidence="synthetic")
+        return queue.submit("fit", dict(payload, request=request), request)
+
+    job = enqueue(1)
     point = {"run_id": "sample", "predicted": 0.25, "residual": 0.0}
-    assert queue.run_one(lambda *_: {"warnings": [], "points": [point] * 90_000})
-    small = queue.submit("fit", payload, "small")
-    assert queue.run_one(lambda *_: {"warnings": [], "points": [point]})
-    queued = queue.submit("fit", payload, "another")
+    fit = {
+        "warnings": [],
+        "draws": [],
+        "diagnostics": {"bootstrap_requested": 0},
+        "joint_uncertainty": {"percentiles_95": None},
+    }
+    assert queue.run_one(lambda *_: dict(fit, points=[point] * 90_000))
+    small = enqueue(2)
+    assert queue.run_one(lambda *_: dict(fit, points=[point]))
+    queued = enqueue(3)
     exact = "é" * (MAX_BYTES // 2)
     artifact = project.stage(exact.encode())
     oversized = project.stage(exact.encode() + b"x")

@@ -153,5 +153,5 @@ The updater authenticates the manifest before trusting its fields, checks the bu
 and SHA-256, then authenticates the bundle before opening it. No installation or candidate
 execution precedes these checks. Missing tooling, timeout or verification failure is fatal.
 `tests/test_updater.py` replaces transport and attestation verification **only in tests**
-with exact synthetic bytes keyed by tag and filename. The two-version test runs real local
+with exact synthetic bytes keyed by tag and filename. The offline `benchmarks/upgrade.py` rehearsal uses release-format bundles and dependency lists, a local wheel cache and simulated proof. It checks that missing proof and altered downloads leave the launcher and installed version unchanged. The two-version test runs real local
 venvs and small fixture CLIs, not real releases, GitHub authorization or production signing.

@@ -61,6 +61,11 @@ def _environment(work):
     if os.name == "nt":
         env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
         env["PATH"] = str(Path(env["SYSTEMROOT"]) / "System32")
+    if sys.platform.startswith("linux") and sys.prefix != sys.base_prefix:
+        # The pinned MPICH wheel installs its runtime outside site-packages.
+        lib = Path(sys.prefix) / "lib"
+        if (lib / "libmpi.so.12").is_file():
+            env["LD_LIBRARY_PATH"] = str(lib)
     for library in ("OMP", "OPENBLAS", "MKL", "BLIS", "NUMEXPR"):
         env[f"{library}_NUM_THREADS"] = "1"
     env.update(OMP_THREAD_LIMIT="1", VECLIB_MAXIMUM_THREADS="1", CUDA_VISIBLE_DEVICES="-1")

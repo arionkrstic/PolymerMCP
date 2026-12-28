@@ -8,7 +8,7 @@ Use plain UTF-8 CSV up to 4 MiB. These are header templates; keep the exact spel
 run_id,group,m1_id,m2_id,conditions,f0,X,F,dF
 ```
 
-See [a complete file](../examples/synthetic.csv) and [its independent generator](../examples/generate.py). `run_id` identifies a batch; give aliquots the same run ID. `group` is the independent resampling unit. Keep related runs together. Ordered monomer IDs and conditions must match across a fit. Conditions are an operator-defined label; check temperature, solvent, initiation, reaction history and methods before pooling.
+See [a complete file](../examples/synthetic.csv) and [its independent generator](../examples/generate.py). `run_id` identifies a batch; give aliquots the same run ID at distinct conversions. A repeated combination of `run_id` and `X` is ambiguous and rejected. Give independent batches distinct IDs. `group` is the independent resampling unit. Keep related runs together. Ordered monomer IDs and conditions must match across a fit. Conditions are an operator-defined label; check temperature, solvent, initiation, reaction history and methods before pooling.
 
 Use fractions, never percentages. `f0` is initial M1 mole fraction. `X` is total molar conversion below one. `F` is cumulative polymer M1 mole fraction. `dF` is uncertainty on F in the same units. Leave unavailable uncertainty blank. Only use `--standard` for known standard uncertainties; inverse-variance weighting and information scoring need positive values. The example assumes 0.01. Ratios do not predict conversion against time, molecular mass or synthesis success.
 

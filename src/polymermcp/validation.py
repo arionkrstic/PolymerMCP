@@ -7,6 +7,7 @@ import numpy as np
 
 from . import inference, kinetics
 from .domain import Observation, Problem
+from .uncertainty import fit_warnings
 
 
 def _split(rows, groups, options) -> tuple[list[dict], list[Observation]]:
@@ -23,7 +24,16 @@ def _split(rows, groups, options) -> tuple[list[dict], list[Observation]]:
         raise Problem("invalid_input", "Unknown fit option", sorted(unknown))
     if "weighting" in options and not isinstance(options["weighting"], str):
         raise Problem("invalid_input", "Expected a weighting scheme name", ["weighting"])
-    observations = inference._validate(rows, **(defaults | options))
+    settings = defaults | options
+    observations = inference._validate(rows, **settings)
+    # Match the fit service's work budget, including predictions on held rows.
+    draws = settings["bootstrap"]
+    if draws > 5000 or draws * len(observations) > 500_000:
+        raise Problem(
+            "invalid_input",
+            "At most 5000 bootstrap draws; (training rows + test rows) * draws must be <= 500000",
+            ["bootstrap"],
+        )
     if not selected < {row.group for row in observations}:
         raise Problem("invalid_input", "Select known groups and leave training groups", ["groups"])
     if len({(r.run_id, r.X) for r in observations}) != len(observations):
@@ -55,7 +65,13 @@ def _intervals(f, x, draws, cancelled, limitations):
     elif len(samples) < 2:
         limitations.append("Coverage unavailable: fewer than two accepted bootstrap draws.")
     else:
-        return np.percentile(samples, [2.5, 97.5], axis=0).T.tolist(), len(samples)
+        bounds = np.percentile(samples, [2.5, 97.5], axis=0).T
+        # Do not let floating point noise decide whether an exact synthetic point is covered.
+        if not np.any(bounds[:, 1] - bounds[:, 0] <= 1e-12):
+            return bounds.tolist(), len(samples)
+        limitations.append(
+            "Coverage unavailable: negligible bootstrap spread for at least one test point."
+        )
     return [None] * len(f), len(samples)
 
 
@@ -63,6 +79,7 @@ def validate_holdout(rows: list[dict], *, groups: list[str], **fit_options) -> d
     """Fit all but the named independent groups and score their cumulative F.
 
     Use inference.fit rows and options, one ordered pair and matched conditions.
+    Require bootstrap <= 5000 and len(rows) * bootstrap <= 500000 (zero disables it).
     Supply unique (run_id, X) aliquots and a nonempty list of distinct test groups.
     Initial feeds within 1e-12 mole fraction cannot straddle the split. Errors
     and bias are prediction minus observation. Metrics weight each test row equally.
@@ -83,13 +100,21 @@ def validate_holdout(rows: list[dict], *, groups: list[str], **fit_options) -> d
     predicted = kinetics.cumulative_many(f, x, fitted["r1"], fitted["r2"])
     limitations = [
         "One selected split, not experimental validation. Independence relies on supplied groups.",
+        "Assumes one ordered pair, matched conditions and known f0 and X. The baseline is F = f0.",
         "Errors are prediction minus observation; each aliquot counts equally, even within a run.",
         (
             "Coverage compares observed F with pointwise 95% group-bootstrap percentile intervals "
             "for mean composition only, not prediction intervals for individual measurements."
         ),
-        "No measurement noise or model error is added; few groups or draws can distort coverage.",
+        (
+            "No measurement noise or model error is added. Few groups, few draws or omitted "
+            "replicates can distort coverage."
+        ),
     ]
+    if any(feed in (0, 1) for feed in f):
+        limitations.append(
+            "Pure feed controls count in the scores but their composition cannot test the ratios."
+        )
     intervals, n_predicted = _intervals(
         f, x, fitted["draws"], fit_options.get("cancelled"), limitations
     )
@@ -114,7 +139,7 @@ def validate_holdout(rows: list[dict], *, groups: list[str], **fit_options) -> d
             "status": fitted["status"],
             "r1": fitted["r1"],
             "r2": fitted["r2"],
-            "warnings": fitted["warnings"],
+            "warnings": fit_warnings(fitted),
             "weighting": diag["weighting"],
             "seed": diag["seed"],
         },

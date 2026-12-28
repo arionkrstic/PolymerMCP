@@ -631,7 +631,7 @@ def _switch_command(args):
         arg = args[i]
         if arg == "--project":
             i += 2
-        elif arg == "--json" or arg.startswith("--project="):
+        elif arg in ("--json", "--human") or arg.startswith("--project="):
             i += 1
         else:
             return arg in ("update", "rollback")

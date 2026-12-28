@@ -137,16 +137,26 @@ class Queue:
 
     def submit(self, kind: str, payload: dict, request_id: str) -> str:
         kind, request_id = _identifier(kind), _identifier(request_id)
+        if (
+            kind == "fit"
+            and isinstance(payload, dict)
+            and payload.get("request", request_id) != request_id
+        ):
+            raise Problem("request_conflict", "Fit job must match the recorded request")
         if kind == "density_v1":
             payload = validate_density_protocol(payload)
         data = _object(payload)
         with self._db(write=True) as db:
             row = db.execute(
-                "SELECT job_id,kind,payload FROM jobs WHERE request_id=?", (request_id,)
+                "SELECT job_id,kind,payload,attempt,cancel_requested,lease_until "
+                "FROM jobs WHERE request_id=?",
+                (request_id,),
             ).fetchone()
             if row:
                 if (kind, data) != (row["kind"], row["payload"]):
                     raise Problem("request_conflict", "Request ID already used for different input")
+                # The service starts a worker only if the replayed job is queued.
+                self._recover_expired(db, row, _now())
                 return row["job_id"]
             job_id = uuid4().hex
             db.execute(
@@ -222,6 +232,13 @@ class Queue:
             (state, result, error, ready_at, state, row["job_id"]),
         )
 
+    def _recover_expired(self, db: sqlite3.Connection, row: sqlite3.Row, now: float) -> bool:
+        if row["lease_until"] is None or row["lease_until"] > now:
+            return False
+        failure = Problem("lease_expired", "Worker lease expired", retryable=True)
+        self._settle(db, row, now, None, failure, expired=True)
+        return True
+
     def _claim(self) -> sqlite3.Row | None:
         with self._worker_db(write=True) as db:
             if db is None:
@@ -230,11 +247,8 @@ class Queue:
             active = db.execute(
                 "SELECT job_id,attempt,cancel_requested,lease_until FROM jobs WHERE state='running'"
             ).fetchone()
-            if active:
-                if active["lease_until"] > now:
-                    return None
-                failure = Problem("lease_expired", "Worker lease expired", retryable=True)
-                self._settle(db, active, now, None, failure, expired=True)
+            if active and not self._recover_expired(db, active, now):
+                return None
             return db.execute(
                 "UPDATE jobs SET state='running',attempt=attempt+1,lease_until=?,error=NULL "
                 "WHERE rowid=(SELECT rowid FROM jobs WHERE state='queued' AND ready_at<=? "

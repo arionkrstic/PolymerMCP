@@ -140,3 +140,17 @@ def test_child_failure(monkeypatch, capsys, outcome):
     assert report["status"] == "failed"
     if isinstance(outcome, subprocess.TimeoutExpired):
         assert "timeout" in report["reason"]
+
+
+def test_linux_uses_only_environment_mpi(tmp_path, monkeypatch):
+    env = run_path(str(SCRIPT))["_environment"]
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setenv("LD_LIBRARY_PATH", "unrelated")
+    assert "LD_LIBRARY_PATH" not in env(str(tmp_path))
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "libmpi.so.12").touch()
+    assert env(str(tmp_path))["LD_LIBRARY_PATH"] == str(lib)
+    monkeypatch.setattr(sys, "base_prefix", sys.prefix)
+    assert "LD_LIBRARY_PATH" not in env(str(tmp_path))

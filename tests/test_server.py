@@ -22,6 +22,8 @@ STAGE = {"request_id": "r1", "csv": "a,b\n1,2\n", "evidence": "synthetic", "stan
 POINT = {"f0": 0.4, "X": 0.3, "dF": 0.02}
 EXTENSIONS = {
     "capabilities": {},
+    "history": {},
+    "describe": {"table_id": "t"},
     "stage": STAGE,
     "result": {"job_id": "j"},
     "lookup": {"evidence": "measured", "limit": 1},
@@ -45,7 +47,7 @@ def test_registry_matches_starter_and_is_independent_of_callers():
     original = {tool["name"]: tool for tool in snapshot["tools"]}
     tools = server.schemas()
     registry = {tool["name"]: tool for tool in tools}
-    assert len(tools) == len(registry) == 18
+    assert len(tools) == len(registry) == 20
     assert registry.keys() == {"poly_" + key for key in [*STARTER, *EXTENSIONS]}
     for name in STARTER:
         key = "poly_" + name

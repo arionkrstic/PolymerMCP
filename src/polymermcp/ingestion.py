@@ -48,20 +48,28 @@ def measurement(fmt: str, row: dict[str, Any]) -> dict:
             raise ValueError(
                 "Use g/mol, kg/mol, Da or kDa and conventional or absolute calibration"
             )
-        mn, mw = (number(row[k]) * factor for k in ("Mn", "Mw"))
+        mn, mw = (observation_number(row, k) * factor for k in ("Mn", "Mw"))
         if not 0 < mn <= mw or not math.isfinite(mw / mn):
             raise ValueError("Require Mw >= Mn > 0 and finite dispersity")
         return {**row, "Mn": mn, "Mw": mw, "units": "g/mol", "dispersity": mw / mn}
     if fmt == "dsc_v1":
         if row["units"] not in ("K", "degC", "°C") or row["criterion"] not in ("midpoint", "onset"):
             raise ValueError("Use K or degC and midpoint or onset")
-        tg = number(row["Tg"]) + (0 if row["units"] == "K" else 273.15)
-        rate, cycle = number(row["rate"]), int(row["cycle"])
-        if min(tg, cycle, rate) <= 0:
-            raise ValueError("Require positive Kelvin, heating rate (K/min) and cycle number")
+        tg = observation_number(row, "Tg") + (0 if row["units"] == "K" else 273.15)
+        rate = observation_number(row, "rate")
+        try:
+            cycle = int(row["cycle"])
+        except ValueError:
+            raise ValueError("cycle: Expected a positive integer") from None
+        if cycle <= 0:
+            raise ValueError("cycle: Expected a positive integer")
+        if tg <= 0:
+            raise ValueError("Tg: Use a temperature above 0 K")
+        if rate <= 0:
+            raise ValueError("rate: Use a positive heating rate in K/min")
         return {**row, "Tg": tg, "units": "K", "rate": rate, "cycle": cycle}
     if row["status"] not in {"pending", "failed", "completed", "censored"}:
-        raise ValueError("Unknown campaign status")
+        raise ValueError("status: Use pending, failed, completed or censored")
     if row["status"] == "failed" and not row["reason"]:
         raise ValueError("Include the failure reason")
     if row["status"] == "completed" and not row["responses"]:
@@ -69,6 +77,53 @@ def measurement(fmt: str, row: dict[str, Any]) -> dict:
     if row["status"] == "censored" and not row.get("detection_limit"):
         raise ValueError("Include detection_limit for censored observations")
     return row
+
+
+# Preserve named diagnostics for known labels without printing arbitrary CSV headers.
+_HEADER_LABELS = {name for header in COLUMNS.values() for name in header.split(",")} | {
+    "detection_limit",
+    "unit",
+    "dispersity",
+    "Mn_units",
+    "Mw_units",
+    "Tg_units",
+    "rate_units",
+}
+
+
+def _check_header(fields: list[str], fmt: str, required: set[str]) -> None:
+    allowed = required | ({"detection_limit"} if fmt == "campaign_v1" else set())
+    missing = sorted(required.difference(fields))
+    detail = "1: Duplicate or missing headers"
+    positions: dict[str, int] = {}
+    unexpected = None
+    for i, name in enumerate(fields, 1):
+        if name in positions:
+            label = f" {name}" if name in allowed else ""
+            message = f"Duplicate header{label} in columns {positions[name]} and {i}."
+            message += " Use each header once."
+            if missing:
+                message += " Missing: " + ", ".join(missing)
+            raise Problem("validation", message, [detail])
+        positions[name] = i
+        if name not in allowed and unexpected is None:
+            unexpected = name
+
+    if len(fields) == 1 and any(d in fields[0] for d in (";", "\t", "|")):
+        message = "Use commas between columns: " + COLUMNS[fmt]
+    elif missing:
+        message = "Missing: " + ", ".join(missing) + ". Match header spelling and case."
+        if unexpected is not None:
+            message = f"Check column {positions[unexpected]}. " + message
+    elif "" in positions:
+        message = f"Check the empty header in column {positions['']}. Look for an extra comma."
+    elif unexpected is not None:
+        label = f" {unexpected!r}" if unexpected.removeprefix(" ") in _HEADER_LABELS else ""
+        detail = f"1: Unexpected column{label} for {fmt}"
+        message = f"Check column {positions[unexpected]} against the {fmt} template."
+    else:
+        return
+    raise Problem("validation", message, [detail])
 
 
 def parse_csv(raw: bytes, fmt: str, *, standard: bool = False) -> dict:
@@ -82,23 +137,11 @@ def parse_csv(raw: bytes, fmt: str, *, standard: bool = False) -> dict:
         reader = csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)
         fields = next(reader, [])
         required = set(COLUMNS[fmt].split(","))
-        if len(set(fields)) != len(fields) or not required.issubset(fields) or "" in fields:
-            raise Problem(
-                "validation",
-                "Check duplicate or missing headers: " + COLUMNS[fmt],
-                ["1: Duplicate or missing headers"],
-            )
-        allowed = required | ({"detection_limit"} if fmt == "campaign_v1" else set())
-        for field in fields:
-            if field not in allowed:
-                raise Problem(
-                    "validation",
-                    "Check headers: " + COLUMNS[fmt],
-                    [f"1: Unexpected column {field[:80]!r} for {fmt}"],
-                )
+        _check_header(fields, fmt, required)
         rows: list[dict] = []
         context: dict[str, Any] = {"format": fmt}
         seen: dict[str, tuple] = {}
+        aliquots: dict[tuple[str, float], int] = {}
         while True:
             # csv.reader counts physical lines consumed, including quoted newlines.
             start = reader.line_num + 1
@@ -109,7 +152,12 @@ def parse_csv(raw: bytes, fmt: str, *, standard: bool = False) -> dict:
                 continue
             try:
                 if len(values) != len(fields):
-                    raise ValueError("Column count differs from header")
+                    hint = (
+                        "Quote text containing commas and use a period for decimals."
+                        if len(values) > len(fields)
+                        else "Check for missing commas."
+                    )
+                    raise ValueError(f"Expected {len(fields)} columns, found {len(values)}. {hint}")
                 row = {k: v.strip() for k, v in zip(fields, values, strict=True)}
                 missing = [
                     k for k in sorted(required - {"dF", "responses", "reason"}) if not row[k]
@@ -135,6 +183,12 @@ def parse_csv(raw: bytes, fmt: str, *, standard: bool = False) -> dict:
                     key = (observation.group, observation.f0)
                     if seen.setdefault(observation.run_id, key) != key:
                         raise ValueError("Group or initial feed changed within a run")
+                    aliquot = (observation.run_id, observation.X)
+                    if aliquot in aliquots:
+                        raise ValueError(
+                            f"Duplicate run_id and X from row {aliquots[aliquot]}. Give independent runs distinct IDs."
+                        )
+                    aliquots[aliquot] = start
                     rows.append(observation.model_dump())
                 else:
                     rows.append(measurement(fmt, row))
@@ -147,7 +201,8 @@ def parse_csv(raw: bytes, fmt: str, *, standard: bool = False) -> dict:
         if errors:
             raise Problem(
                 "validation",
-                f"Fix {len(errors)} invalid rows (line numbers include header)",
+                f"Fix {len(errors)} invalid row{'s' if len(errors) != 1 else ''} "
+                "(line numbers include header)",
                 errors[:100],
             )
         if not rows:

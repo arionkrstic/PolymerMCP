@@ -109,7 +109,8 @@ def test_export_rejects_unusable_destination_before_recording_report(study, tmp_
 
 def test_cancelled_job_is_terminal_but_status_query_succeeds(study, tmp_path):
     p, table = study
-    jid = Queue(p.root).submit("fit", {"request": table}, "pending")
+    rid = p.put("fit_request", {"table_id": table}, parents=[table], evidence="synthetic")
+    jid = Queue(p.root).submit("fit", {"request": rid, "table_id": table}, rid)
     for command in ("cancel", "job"):
         assert run(command, jid, "--project", p.root)["result"]["state"] == "cancelled"
     dest = tmp_path / "new" / "report"
@@ -122,7 +123,8 @@ def test_cancelled_job_is_terminal_but_status_query_succeeds(study, tmp_path):
 def test_busy_foreground_fit_identifies_submitted_job(study):
     p, table = study
     queue = Queue(p.root)
-    queue.submit("fit", {"request": table}, "occupy")
+    rid = p.put("fit_request", {"table_id": table}, parents=[table], evidence="synthetic")
+    queue.submit("fit", {"request": rid, "table_id": table}, rid)
     errors = []
 
     def occupy(*_):

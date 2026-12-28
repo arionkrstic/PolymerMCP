@@ -15,6 +15,7 @@ from rdkit import Chem, rdBase
 from rdkit.Chem import rdMolDescriptors as rd
 
 from .domain import Identifier, Problem, Record
+from .identity import register
 
 
 class _Source(Record):
@@ -99,23 +100,21 @@ def _describe(row: _Query) -> _Descriptor:
     # Check isotope, map and charge syntax before RDKit removes H or treats zero as unset.
     if re.search(r"\[\d|\[[^]]*[:+-]", row.repeat_smiles):
         raise invalid
-    params = Chem.SmilesParserParams()
-    params.allowCXSMILES = False
-    params.parseName = False
-    mol = Chem.MolFromSmiles(row.repeat_smiles, params)
-    if mol is None or len(Chem.GetMolFrags(mol)) != 1:
+    # Normalize before descriptor extraction: direct H removal can change diene
+    # geometry, splitting equivalent repeats across folds and merging stereoisomers.
+    try:
+        unit = {"psmiles": row.repeat_smiles, "mole_fraction": 1}
+        canonical = register("linear_homo", [unit], "unknown")["normalized_units"][0]
+    except Problem:
+        raise invalid from None
+    mol = Chem.MolFromSmiles(canonical)
+    if mol is None:
         raise invalid
     atoms = list(mol.GetAtoms())
-    ends = [a for a in atoms if not a.GetAtomicNum()]
     elements = frozenset(a.GetSymbol() for a in atoms)
     if (
-        len(ends) != 2
-        or not elements <= {"*", "C", "N", "O", "S", "F", "Cl", "Br", "Si", "P"}
+        not elements <= {"*", "C", "N", "O", "S", "F", "Cl", "Br", "Si", "P"}
         or "C" not in elements
-        or any(
-            a.GetDegree() != 1 or a.GetBonds()[0].GetBondType() != Chem.BondType.SINGLE
-            for a in ends
-        )
         or any(
             a.GetIsotope() or a.GetAtomMapNum() or a.GetFormalCharge() or a.GetNumRadicalElectrons()
             for a in atoms
@@ -127,7 +126,7 @@ def _describe(row: _Query) -> _Descriptor:
     mol = Chem.RenumberAtoms(mol, sorted(range(len(atoms)), key=ranks.__getitem__))
     heavy = mol.GetNumHeavyAtoms()
     return _Descriptor(
-        Chem.MolToSmiles(mol),
+        canonical,
         elements,
         (
             row.mn_g_mol,

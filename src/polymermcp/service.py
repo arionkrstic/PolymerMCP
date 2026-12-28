@@ -16,6 +16,7 @@ from .ingestion import MAX_BYTES, parse_csv
 from .jobs import Queue
 from .kinetics import SOLVER_INFO, drift, instant
 from .store import Project
+from .uncertainty import fit_warnings as _fit_warnings
 
 
 def encode(value: object) -> bytes:
@@ -84,13 +85,27 @@ def _verify_sources(p: Project, table: dict, verified: set[str]) -> None:
             "standard"
         ):
             raise Problem("wrong_source", "Standard uncertainty declaration differs from source")
-        p.read(parents[1])  # Verify the original bytes, not just the parsed rows.
+        original = parse_csv(
+            p.read(parents[1]), data["format"], standard=source["data"]["standard"]
+        )
+        if encode(original) != encode(data):
+            raise Problem("wrong_source", "Table differs from its original CSV source")
         verified.add(table["id"])
         if len(parents) == 2:
             return
         table = required(p, parents[2], "table")
+        if not _extends(data, table["data"]):
+            raise Problem("wrong_source", "Table does not extend its recorded previous revision")
         if table["evidence"] != evidence:
             raise Problem("wrong_source", "Table evidence differs from its previous revision")
+
+
+def _extends(new: dict, old: dict) -> bool:
+    return (
+        all(old.get(k) == new.get(k) for k in ("format", "pair", "conditions", "standard"))
+        and len(new["rows"]) > len(old["rows"])
+        and new["rows"][: len(old["rows"])] == old["rows"]
+    )
 
 
 def _check_request(p: Project, payload: dict) -> None:
@@ -98,6 +113,58 @@ def _check_request(p: Project, payload: dict) -> None:
     expected = {**request["data"], "request": request["id"]}
     if request["parents"] != [payload.get("table_id")] or encode(payload) != encode(expected):
         raise Problem("request_conflict", "Job inputs differ from the recorded fit request")
+
+
+def _check_fit_options(obs: dict, a: dict) -> None:
+    if a["weighting"] == "inverse_variance" and (
+        not obs["standard"] or any(r["dF"] is None for r in obs["rows"])
+    ):
+        raise Problem("uncertainty", "Supply standard uncertainties for every row")
+    if (
+        not 1 <= a["bootstrap"] <= 5000
+        or not 1 <= a["seed"] <= 2147483647
+        or a["weighting"] not in ("inverse_variance", "uniform")
+        or len(obs["rows"]) * a["bootstrap"] > 500000
+    ):
+        raise Problem(
+            "validation",
+            "Check seed, weighting and bootstrap count (maximum 500000 row-resamples)",
+        )
+
+
+def holdout(
+    root: Path,
+    table_id: str,
+    groups: list[str],
+    weighting: str = "uniform",
+    bootstrap: int = 20,
+    seed: int = 1,
+) -> dict:
+    """Score independent groups without submitting a job or saving another fit."""
+    from .validation import validate_holdout
+
+    p = Project(root)
+    table = required(p, table_id, "table")
+    obs = table["data"]
+    if obs["format"] != "iupac_v1":
+        raise Problem("wrong_source", "Choose a kinetic table imported with iupac_v1")
+    settings = {"weighting": weighting, "bootstrap": bootstrap, "seed": seed}
+    _check_fit_options(obs, settings)
+    _verify_sources(p, table, set())
+    result = validate_holdout(_fit_rows(obs), groups=groups, **settings)
+    return dict(
+        result,
+        evidence=table["evidence"],
+        table_id=table_id,
+        groups=groups,
+        conditions=obs["conditions"],
+        pair=obs["pair"],
+        method=pin(),
+    )
+
+
+def _fit_rows(obs: dict) -> list[dict]:
+    return obs["rows"] if obs["standard"] else [{**r, "dF": None} for r in obs["rows"]]
 
 
 def calculate(p: Project, payload: dict, cancelled=None) -> dict:
@@ -113,9 +180,8 @@ def calculate(p: Project, payload: dict, cancelled=None) -> dict:
     ):
         raise Problem("wrong_source", "Fit request differs from the recorded table")
     _verify_sources(p, table, set())
-    rows = obs["rows"] if obs["standard"] else [{**r, "dF": None} for r in obs["rows"]]
     return fit(
-        rows,
+        _fit_rows(obs),
         weighting=payload["weighting"],
         bootstrap=payload["bootstrap"],
         seed=payload["seed"],
@@ -197,6 +263,12 @@ def lookup(p: Project, a: dict) -> dict:
         for row in table["rows"]:
             if a.get("material_id") and row.get("sample_id") != a["material_id"]:
                 continue
+            if (
+                table["format"] == "campaign_v1"
+                and a.get("endpoint") == "responses"
+                and row["status"] != "completed"
+            ):
+                continue
             if a.get("endpoint") and row.get(a["endpoint"]) in (None, ""):
                 continue
             _verify_sources(p, record, verified)
@@ -228,6 +300,10 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
                 "simulation": "unavailable",
             }
         )
+    if op == "history":
+        from .history import recent
+
+        return result(recent(project, **a))
     p = Project(project)
     key = hashlib.sha256(encode([op, a["request_id"]])).hexdigest() if "request_id" in a else None
     if op == "register":
@@ -266,15 +342,8 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
         if a.get("previous") is not None:
             previous = required(p, a["previous"], "table")
             old = previous["data"]
-            if (
-                previous["evidence"] != source["evidence"]
-                or any(
-                    old.get(k) != parsed.get(k)
-                    for k in ("format", "pair", "conditions", "standard")
-                )
-                or parsed["rows"][: len(old["rows"])] != old["rows"]
-                or len(parsed["rows"]) <= len(old["rows"])
-            ):
+            _verify_sources(p, previous, set())
+            if previous["evidence"] != source["evidence"] or not _extends(parsed, old):
                 raise Problem(
                     "revision_mismatch",
                     "Append observations to a complete unchanged table with matching evidence",
@@ -282,6 +351,21 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
             parents.append(previous["id"])
         rid = p.put("table", parsed, parents=parents, evidence=source["evidence"], request_id=key)
         return result({"table_id": rid, "accepted": len(parsed["rows"])}, rid)
+    if op == "describe":
+        from .coverage import table_summary
+
+        table = required(p, a["table_id"], "table")
+        _verify_sources(p, table, set())
+        return result(
+            {
+                **table_summary(table["data"]),
+                "table_id": table["id"],
+                "evidence": table["evidence"],
+                "source_id": table["parents"][0],
+                "previous": next(iter(table["parents"][2:]), None),
+            },
+            table["id"],
+        )
     if op == "lookup":
         return result(lookup(p, a))
     if op == "provenance":
@@ -303,20 +387,7 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
         obs = table["data"]
         if obs["format"] != "iupac_v1" or obs["pair"] != a["pair"]:
             raise Problem("pair_mismatch", "Use the same ordered pair as the kinetic table")
-        if a["weighting"] == "inverse_variance" and (
-            not obs["standard"] or any(r["dF"] is None for r in obs["rows"])
-        ):
-            raise Problem("uncertainty", "Supply standard uncertainties for every row")
-        if (
-            not 1 <= a["bootstrap"] <= 5000
-            or not 1 <= a["seed"] <= 2147483647
-            or a["weighting"] not in ("inverse_variance", "uniform")
-            or len(obs["rows"]) * a["bootstrap"] > 500000
-        ):
-            raise Problem(
-                "validation",
-                "Check seed, weighting and bootstrap count (maximum 500000 row-resamples)",
-            )
+        _check_fit_options(obs, a)
         params = {k: a[k] for k in ("table_id", "pair", "weighting", "bootstrap", "seed")}
         params.update(method=pin(), evidence=table["evidence"], conditions=obs["conditions"])
         rid = p.put("fit_request", params, parents=[a["table_id"]], request_id=key)
@@ -327,7 +398,7 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
             else:
                 work(p.root)
         job = q.get(jid)
-        warnings = job["result"]["warnings"] if job["state"] == "succeeded" else []
+        warnings = _fit_warnings(job["result"]) if job["state"] == "succeeded" else []
         return result({"job_id": jid, "state": job["state"]}, rid, warnings)
     if op not in ("job", "cancel", "result", "information", "export", "replay", "predict"):
         raise Problem("unsupported", "Unsupported operation")
@@ -345,7 +416,7 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
     warnings = []
     if job["state"] == "succeeded":
         _check_request(p, params)
-        warnings = job["result"]["warnings"]
+        warnings = _fit_warnings(job["result"])
     if op == "job":
         messages = (
             [error["message"]]
@@ -394,7 +465,13 @@ def call(project: Path, name: str, args: dict, *, background=True) -> dict:
     obs = required(p, params["table_id"], "table")["data"]
     if not obs["standard"]:
         raise Problem("uncertainty", "Information gain requires standard uncertainties")
-    ranked = information(obs["rows"], fit["r1"], fit["r2"], a["grid"], fit["draws"][:100] or None)
+    if (len(obs["rows"]) + len(a["grid"])) * (1 + len(fit["draws"])) > 1_000_000:
+        raise Problem(
+            "validation",
+            "Reduce the grid or bootstrap count to stay within 1,000,000 point evaluations",
+            ["grid"],
+        )
+    ranked = information(obs["rows"], fit["r1"], fit["r2"], a["grid"], fit["draws"] or None)
     return result(
         {
             "ranked": ranked,
