@@ -61,11 +61,14 @@ Replace `TABLE` with the imported table ID and `JOB` with the job ID from `fit`.
 uv run --no-sync polymermcp describe TABLE --project ../study
 uv run --no-sync polymermcp fit TABLE --project ../study --weighting inverse_variance --bootstrap 200 --seed 1
 uv run --no-sync polymermcp holdout TABLE --group g3 --project ../study --weighting inverse_variance --bootstrap 200 --seed 1
+uv run --no-sync polymermcp crosscheck TABLE --project ../study --weighting inverse_variance --bootstrap 200 --seed 1
 uv run --no-sync polymermcp predict JOB --project ../study --f0 0.2 --X 0.2
 uv run --no-sync polymermcp suggest JOB --project ../study --grid examples/grid.json
 uv run --no-sync polymermcp export JOB --project ../study --out study-report
 uv run --no-sync polymermcp replay JOB --project ../study
 ```
+
+`crosscheck` leaves out each initial feed in turn, keeping replicates and aliquots together. Compare the model and feed-only mean absolute errors on the same rows. Check the number of rows scored and any inconclusive folds before interpreting the difference. Add `--measurement-error independent_normal` only if independent Gaussian errors and standard `dF` are justified. A bootstrap interval for the mean alone does not measure prediction coverage.
 
 `f1` is residual feed, `F1` is instantaneous incorporation and `F1_cumulative` is the average incorporated so far. A high gain identifies an informative measurement under the assumed model and precision. You decide whether to make it. See [how to add the observation and refit](docs/data.md#record-a-new-observation).
 

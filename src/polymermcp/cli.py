@@ -60,6 +60,13 @@ def parser(parser_class=argparse.ArgumentParser):
     c.add_argument("second", help="Job ID after refitting")
     c = command("describe", "Check a table's coverage and uncertainty before fitting")
     c.add_argument("table_id")
+    c = command("crosscheck", "Test cumulative composition predictions at every held-out feed")
+    fit_options(c)
+    c.add_argument(
+        "--measurement-error",
+        choices=["independent_normal"],
+        help="Estimate prediction coverage only for independent normal errors with known standard dF. Requires at least 100 usable draws per fold.",
+    )
     c = command("holdout", "Score predictions on whole groups excluded from fitting")
     fit_options(c)
     c.add_argument(
@@ -114,7 +121,9 @@ def parser(parser_class=argparse.ArgumentParser):
     c = command("timecourse", "Interpolate a time from increasing conversion measurements")
     c.add_argument("--minutes", nargs="+", required=True, type=float)
     c.add_argument("--conversion", nargs="+", required=True, type=float, help="Measured fractions")
-    c.add_argument("--target", required=True, type=float, help="Conversion within the measured range")
+    c.add_argument(
+        "--target", required=True, type=float, help="Conversion within the measured range"
+    )
     for name in ("instant", "drift"):
         c = command(
             name,
@@ -231,6 +240,10 @@ def dispatch(project: Path | None, op: str, a: dict):
         from .comparison import compare
 
         return compare(root, **a)
+    if op == "crosscheck":
+        from .service import crosscheck
+
+        return crosscheck(root, **a)
     if op == "holdout":
         from .service import holdout
 
@@ -432,6 +445,35 @@ def _summary(name: str, data: dict, offset: int = 0) -> str | None:
         return "\n".join(
             lines + warning_lines(w for w in data["warnings"] if w != "descriptive_only")
         )
+    if name == "crosscheck":
+        counts, metrics = data["counts"], data["metrics"]
+        lines = [
+            f"Scored {metrics['scored_rows']}/{counts['rows']} rows ({data['evidence']} inputs).",
+            f"Held out each of {counts['folds']} feed levels in turn. {counts['inconclusive_folds']} inconclusive.",
+        ]
+        if counts["inconclusive_folds"]:
+            lines.append("Check the unscored feeds in --json before interpreting errors.")
+        if metrics["scored_rows"]:
+            lines.extend(
+                [
+                    f"Mean absolute error in mole fraction: {metrics['mae']:.5g} (feed alone: {metrics['baseline_mae']:.5g})",
+                    f"Bias (predicted minus observed): {metrics['bias']:+.5g}",
+                ]
+            )
+        coverage = metrics["prediction_coverage_95"]
+        if coverage["denominator"]:
+            lines.append(
+                f"95% prediction intervals contained {coverage['hits']}/{coverage['denominator']} observations with intervals."
+            )
+        else:
+            lines.append(
+                "Prediction coverage unavailable. Check the error model and usable draws in --json."
+            )
+        for warning in data["warnings"]:
+            lines.append(
+                f"Run {warning['run_id']}, data rows {warning['rows']}: {warning['message']}"
+            )
+        return "\n".join(lines)
     if name == "holdout":
         counts, metrics = data["counts"], data["metrics"]
         groups = counts["test_groups"]

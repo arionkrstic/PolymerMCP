@@ -133,6 +133,47 @@ def _check_fit_options(obs: dict, a: dict) -> None:
         )
 
 
+def _validation_table(root: Path, table_id: str, settings: dict) -> dict:
+    p = Project(root)
+    table = required(p, table_id, "table")
+    obs = table["data"]
+    if obs["format"] != "iupac_v1":
+        raise Problem("wrong_source", "Choose a kinetic table imported with iupac_v1")
+    _check_fit_options(obs, settings)
+    _verify_sources(p, table, set())
+    return table
+
+
+def crosscheck(
+    root: Path,
+    table_id: str,
+    weighting: str = "uniform",
+    bootstrap: int = 20,
+    seed: int = 1,
+    measurement_error: str | None = None,
+) -> dict:
+    """Leave out each feed in turn without writing a new analysis."""
+    from .validation_batches import evaluate_batches
+
+    settings = {"weighting": weighting, "bootstrap": bootstrap, "seed": seed}
+    table = _validation_table(root, table_id, settings)
+    obs = table["data"]
+    if measurement_error and (not obs["standard"] or any(row["dF"] is None for row in obs["rows"])):
+        raise Problem(
+            "uncertainty",
+            "Prediction intervals need standard dF for every row. Check your uncertainties or omit --measurement-error.",
+        )
+    result = evaluate_batches(
+        obs,
+        evidence=table["evidence"],
+        measurement_error=measurement_error,
+        weighting=weighting,
+        bootstrap=bootstrap,
+        seed=seed,
+    )
+    return dict(result, table_id=table_id, method=pin(), seed=seed)
+
+
 def holdout(
     root: Path,
     table_id: str,
@@ -144,14 +185,9 @@ def holdout(
     """Score independent groups without submitting a job or saving another fit."""
     from .validation import validate_holdout
 
-    p = Project(root)
-    table = required(p, table_id, "table")
-    obs = table["data"]
-    if obs["format"] != "iupac_v1":
-        raise Problem("wrong_source", "Choose a kinetic table imported with iupac_v1")
     settings = {"weighting": weighting, "bootstrap": bootstrap, "seed": seed}
-    _check_fit_options(obs, settings)
-    _verify_sources(p, table, set())
+    table = _validation_table(root, table_id, settings)
+    obs = table["data"]
     result = validate_holdout(_fit_rows(obs), groups=groups, **settings)
     return dict(
         result,

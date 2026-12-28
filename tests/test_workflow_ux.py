@@ -23,6 +23,60 @@ def cli(tmp_path, monkeypatch, capsys):
     return invoke
 
 
+def test_crosscheck_keeps_whole_feeds_and_labels(cli):
+    cli("init")
+    table = cli("ingest", Path("examples/synthetic.csv"), "--evidence", "synthetic")["result"][
+        "table_id"
+    ]
+    before = cli("history")
+    args = ("crosscheck", table, "--bootstrap", 2, "--seed", 41)
+    result = cli(*args)
+    assert result["counts"]["folds"] == 5 and result["metrics"]["scored_rows"] == 15
+    assert result["metrics"]["mae"] < 1e-5 < result["metrics"]["baseline_mae"]
+    assert result["metrics"]["prediction_coverage_95"]["denominator"] == 0
+    assert result["seed"] == 41 and result["method"] and result["table_id"] == table
+    assert result["evidence"] == "synthetic" and not result["experimental_pass"]
+    summary = cli(*args, human=True)
+    assert all(s in summary for s in ("synthetic", "15/15", "feed alone", "unavailable"))
+    assert "uncertainty" in str(cli(*args, "--weighting", "inverse_variance", code=2))
+    assert "uncertainty" in str(cli(*args, "--measurement-error", "independent_normal", code=2))
+    assert cli("history") == before
+
+
+def test_crosscheck_declared_error_needs_enough_draws(cli):
+    cli("init")
+    table = cli("ingest", Path("examples/synthetic.csv"), "--evidence", "synthetic", "--standard")[
+        "result"
+    ]["table_id"]
+    result = cli(
+        "crosscheck",
+        table,
+        "--weighting",
+        "inverse_variance",
+        "--bootstrap",
+        3,
+        "--measurement-error",
+        "independent_normal",
+    )
+    assert result["standard"] and result["measurement_error"] == "independent_normal"
+    assert all(f["prediction_abstention"] for f in result["folds"])
+    assert result["metrics"]["prediction_coverage_95"]["fraction"] is None
+
+
+def test_crosscheck_no_usable_fold(cli, tmp_path):
+    cli("init")
+    csv = tmp_path / "one.csv"
+    csv.write_text(
+        "run_id,group,m1_id,m2_id,conditions,f0,X,F,dF\na,g,A,B,s,0.5,0.2,0.6,0.01\na,g,A,B,s,0.5,0.21,0.4,0.01\n"
+    )
+    table = cli("ingest", csv, "--evidence", "synthetic")["result"]["table_id"]
+    result = cli("crosscheck", table)
+    assert result["status"] == "inconclusive" and result["metrics"]["mae"] is None
+    text = cli("crosscheck", table, human=True)
+    assert "0/2" in text and "inconclusive" in text and "decreases" in text
+    assert "feed alone" not in text
+
+
 def test_commands_are_discoverable():
     text = parser().format_help()
     assert "--human" in text and "--project" in text
