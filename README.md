@@ -2,7 +2,7 @@
 
 Estimate two reactivity ratios from binary copolymerization runs, predict composition at a chosen conversion and rank the next measurements from a grid you approve.
 
-**Development build.** Use the locked source install below. There is no verified release installer yet. The examples are synthetic. No data leaves the computer during analysis, and no experiment is run.
+**Research preview.** [Install the verified preview when published](docs/updater.md#install-the-preview) or use the locked source setup below. The examples are synthetic. No data leaves the computer during analysis, and no experiment is run.
 
 ## Try a complete analysis
 

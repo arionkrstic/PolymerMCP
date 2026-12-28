@@ -4,11 +4,52 @@ This is a local operator API, not an MCP tool. It only installs published GitHub
 `arionkrstic/PolymerMCP`. It does not update a checkout, the controller, an activated venv,
 a pip/uv installation, or a project in place. There is no source-build or unsigned fallback.
 
-## Current availability
+## Install the preview
 
-There is no supported public release yet. A source checkout uses [a separate workflow](setup.md). For a managed installation the operator commands are `polymermcp update --check`, `polymermcp update --dry-run`, `polymermcp update`, `polymermcp update --version 0.2.0` (example pin, not an available release), `polymermcp update --channel prerelease` and `polymermcp rollback`. Here `polymermcp` means the stable controller invocation below. Put `update` or `rollback` first, before `--json`. Allow at least 5 GiB free. Only the core environment is managed. Shut down the server before switching and reconnect afterward. No startup update or project migration is performed.
+Use these commands only once [v0.1.0-rc.1](https://github.com/arionkrstic/PolymerMCP/releases/tag/v0.1.0-rc.1) is published. You need native CPython 3.12 with `venv` and `ensurepip`, a current [GitHub CLI](https://cli.github.com/) on PATH, internet access and at least 5 GiB free. No GitHub login is required. Use an empty private working directory and a new install path. Stop if verification fails. The downloads are separate from your projects.
 
-## Bootstrap and launch
+### Linux x86-64 and macOS Apple Silicon
+
+```sh
+base=https://github.com/arionkrstic/PolymerMCP/releases/download/v0.1.0-rc.1
+curl -fLSs "$base/install.py" -o install.py &&
+curl -fLSs "$base/provenance.json" -o provenance.json &&
+gh attestation verify ./install.py --repo arionkrstic/PolymerMCP --bundle provenance.json --source-ref refs/tags/v0.1.0-rc.1 --cert-identity https://github.com/arionkrstic/PolymerMCP/.github/workflows/release.yml@refs/tags/v0.1.0-rc.1 --cert-oidc-issuer https://token.actions.githubusercontent.com --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners &&
+python3.12 -I install.py --parent "$HOME/PolymerMCP-app" --tag v0.1.0-rc.1
+```
+
+```sh
+polymermcp() { "$HOME/PolymerMCP-app/control/bin/python" -I -B "$HOME/PolymerMCP-app/managed/launcher.py" "$@"; }
+polymermcp doctor --mcp
+polymermcp demo --offline --project "$HOME/polymer-example" --out "$HOME/polymer-report"
+```
+
+### Windows x86-64 (PowerShell)
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$base = 'https://github.com/arionkrstic/PolymerMCP/releases/download/v0.1.0-rc.1'
+Invoke-WebRequest "$base/install.py" -OutFile install.py -UseBasicParsing -ErrorAction Stop
+Invoke-WebRequest "$base/provenance.json" -OutFile provenance.json -UseBasicParsing -ErrorAction Stop
+gh attestation verify ./install.py --repo arionkrstic/PolymerMCP --bundle provenance.json --source-ref refs/tags/v0.1.0-rc.1 --cert-identity https://github.com/arionkrstic/PolymerMCP/.github/workflows/release.yml@refs/tags/v0.1.0-rc.1 --cert-oidc-issuer https://token.actions.githubusercontent.com --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
+if ($LASTEXITCODE -ne 0) { throw 'Installer verification failed' }
+py -3.12 -I install.py --parent "$HOME\PolymerMCP-app" --tag v0.1.0-rc.1
+if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
+```
+
+```powershell
+function polymermcp { & "$HOME\PolymerMCP-app\control\Scripts\python.exe" -I -B "$HOME\PolymerMCP-app\managed\launcher.py" @args }
+polymermcp doctor --mcp
+polymermcp demo --offline --project "$HOME\polymer-example" --out "$HOME\polymer-report"
+```
+
+The function defines a shortcut for this shell. Reuse the function definition in new sessions. Keep `control` and `managed` together. For [Hermes](server.md), use the absolute control Python path as the command with `-I`, `-B`, the absolute launcher path, `serve`, `--project` and your absolute project path as separate arguments. The demo is synthetic. It does not establish experimental performance.
+
+## Updates
+
+A source checkout uses [a separate workflow](setup.md). For a managed installation the operator commands are `polymermcp update --check`, `polymermcp update --dry-run`, `polymermcp update`, `polymermcp update --version 0.2.0` (example pin, not an available release), `polymermcp update --channel prerelease` and `polymermcp rollback`. Here `polymermcp` means the stable controller invocation below. Put `update` or `rollback` first, before `--json`. Allow at least 5 GiB free. Only the core environment is managed. Shut down the server before switching and reconnect afterward. No startup update or project migration is performed.
+
+## Advanced: bootstrap with an existing trusted controller
 
 Start with a **separately trusted**, retained CPython 3.12 controller environment containing
 this updater and its dependencies. The base Python must include `venv` and `ensurepip`.

@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-rc.1
+
+- Preview the managed installer, signed release provenance and offline rollback. Compare full runtime sources against both distributions.
+- Bind observations to approved reservations, reject duplicate campaign run IDs and recover interrupted fits without accepting mismatched replays.
+- Evaluate whole-feed holdouts, flag inconsistent aliquots and abstain from nonphysical temperature predictions. Include independent numerical checks and a synthetic BayBE comparison.
 
 - Check rounded material balances, solve for initial feed, estimate sequence statistics, calculate molar mass averages and interpolate times from conversion samples. These calculations work without a saved project in Python and the CLI and are available over MCP.
 
@@ -17,4 +21,4 @@
 
 ## Roadmap and limitations
 
-Before a preview: independent scientific and update review, redistribution audit for every platform bundle, verified publisher and clean-install tests. Then prioritize persisted endpoint campaigns and screen registries, external holdouts with authorized measurements, verified optional BayBE integration and bounded simulations. No quantitative physical-property, reaction time, molecular mass or synthesis-success claim follows from the fitted ratios.
+The preview is for evaluation. Next priorities are external holdouts with authorized measurements, live upgrades between published versions and bounded polymer simulations. No quantitative physical-property, reaction time, molecular mass or synthesis-success claim follows from the fitted ratios.
