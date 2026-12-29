@@ -114,6 +114,54 @@ def test_dense_grid_agrees_with_continuous_inverse_without_inventing_feeds() -> 
     assert "no_complete_match" in outside["abstentions"]
 
 
+@pytest.mark.parametrize("r,x", [(0, 0.3), (2, math.nextafter(0.2775, 0))])
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize("offset", [-1e-7, 0, 1e-7])
+def test_exhaustion_exchange_preserves_literal_rank_but_guards_review(r, x, swap, offset):
+    # For limiting inventory p=0.15, alternation ends at 2p, and (2, 0)
+    # leaves (1-p)**2. At the test float only the exchanged feed survives.
+    first, second = (0.85, 0.75) if swap else (0.15, 0.25)
+    draws = [[1, 1]] * 60 + [[0, r] if swap else [r, 0]] * 40
+    result = rank_feeds([first, second], x + offset, first, 0.12, draws)
+    failed = offset > 0 or (offset == 0 and not swap)
+    rows = result["ranked"]
+    assert [a["f0"] for a in rows] == ([second, first] if failed else [first, second])
+    a, b = rows[::-1] if failed else rows
+    assert a["failed_draws"] == (40 if failed else 0)
+    assert a["failures"] == ({"exhausted": 40} if failed else {})
+    assert a["fraction_in_tolerance"] == (None if failed else 0.6)
+    assert a["fraction_bounds"] == [0.6, 1.0 if failed else 0.6]
+    # For (2, 0), the fraction of M2 remaining is sqrt(1-X).
+    limit_draw = 0.5 if r == 0 else 1 - 0.85 / (1 + math.sqrt(1 - (x + offset)))
+    expected = 0.0 if failed else 0.4 * (limit_draw - 0.15)
+    assert a["mean_abs_deviation"] == pytest.approx(expected, abs=1e-12)
+    assert a["in_tolerance"] == b["in_tolerance"] == 60
+    assert b["failed_draws"] == 0 and b["fraction_in_tolerance"] == 0.6
+    if offset == 0:
+        assert result["status"] == "abstain" and result["review_feed"] is None
+        assert "ambiguous_exhaustion" in result["abstentions"]
+    else:
+        assert result["status"] == "review"
+        assert result["review_feed"] == (first if offset < 0 else second)
+
+
+@pytest.mark.parametrize("r,x", [(0, 0.3), (2, math.nextafter(0.2775, 0))])
+@pytest.mark.parametrize("swap", [False, True])
+def test_exhaustion_cannot_promote_a_clear_loser(r, x, swap):
+    # Even if complete, the first feed would tie on hits and lose on mean error.
+    feeds = [0.85, 0.75] if swap else [0.15, 0.25]
+    draws = [[1, 1]] * 60 + [[0, r] if swap else [r, 0]] * 40
+    result = rank_feeds(feeds, x, feeds[1], 0.12, draws)
+    assert result["review_feed"] == feeds[1]
+
+
+def test_near_exhaustion_does_not_erase_other_failures():
+    draws = [[1, 1]] * 60 + [[0, 0]] * 20 + [[2, 0]] * 20
+    result = rank_feeds([0.15, 0.25], 0.3, 0.15, 0.12, draws)
+    assert result["ranked"][1]["failures"] == {"exhausted": 40}
+    assert result["review_feed"] == 0.25
+
+
 def test_partial_exhaustion_never_promotes_survivors() -> None:
     # Strict alternation exhausts the smaller inventory at X=2*min(f0,1-f0).
     draws = [[0, 0], [1, 1]] * 50

@@ -148,6 +148,39 @@ def test_resolution_floor_and_joint_inventory_boundary():
     json.dumps(result, allow_nan=False)
 
 
+@pytest.mark.parametrize("r,end", [(0, 0.3), (2, math.nextafter(0.2775, 0))])
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize("offset", [-1e-7, 0, 1e-7])
+def test_conversion_uncertainty_at_model_exhaustion(r, end, swap, offset):
+    # The observed inventory is interior. The model ends at 2p or 1-(1-p)**2.
+    f, observed, ratios = (0.85, 0.6, (0, r)) if swap else (0.15, 0.4, (r, 0))
+    dx = 0.05 if r == 0 else end - 0.25
+    row = dict(ROW, f0=f, X=0.25, F=observed, dF=0.01, df0=0, dX=dx + offset)
+    point = propagate([row], *ratios)["rows"][0]
+    assert all(check["stable"] for check in point["derivative_stability"].values())
+    assert point["standard_uncertainty"] >= 0.01
+    if offset < 0:
+        assert point["warnings"] == []
+        assert math.isfinite(point["standardized_residual"])
+    else:
+        assert point["warnings"] == ["unreliable_linearization"]
+        assert point["standardized_residual"] is None
+
+
+@pytest.mark.parametrize("r,end", [(0, 0.3), (2, math.nextafter(0.2775, 0))])
+@pytest.mark.parametrize("corner", [False, True])
+def test_exhaustion_on_feed_axis_or_joint_corner(r, end, corner):
+    # At the limiting feed 0.16 - 0.01, only the upper conversion touches.
+    x = 0.25 if corner else end
+    for f, observed, ratios in [(0.16, 0.4, (r, 0)), (0.84, 0.6, (0, r))]:
+        row = dict(ROW, f0=f, X=x, F=observed, dF=0.01, df0=0.01, dX=end - x)
+        point, interior = propagate([row, dict(row, df0=0.01 - 1e-7)], *ratios)["rows"]
+        assert point["warnings"] == ["unreliable_linearization"]
+        assert point["standardized_residual"] is None
+        assert interior["warnings"] == []
+        assert math.isfinite(interior["standardized_residual"])
+
+
 def test_exhaustion_is_not_extrapolated():
     with pytest.raises(Problem) as error:
         propagate([dict(ROW, f0=0.2, X=0.4, F=0.5)], 0, 0)

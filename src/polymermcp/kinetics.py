@@ -1,5 +1,6 @@
 """Terminal copolymerization in an ordered, closed binary batch (mole basis)."""
 
+import math
 from decimal import Decimal, localcontext
 from numbers import Real
 
@@ -22,6 +23,7 @@ SOLVER_INFO = {
 _Vector = NDArray[np.float64]
 _EPS = np.finfo(float).eps
 _TINY = np.finfo(float).tiny
+_EXHAUSTION_GUARD = 4 * math.ulp(1.0)
 
 
 def _number(value: float, field: str) -> float:
@@ -74,6 +76,34 @@ def instant(f1: float, r1: float, r2: float) -> float:
     r, s = _number(r1, "r1"), _number(r2, "r2")
     _check_pure(f, r, s, "f1")
     return float(_instant(f, r, s))
+
+
+def _near_exhaustion(f: float, x: float, r1: float, r2: float) -> bool:
+    """Roundoff screen for decisions at interior points, never a solver cutoff."""
+    if r1 and r2:
+        return False
+    if r1 == r2 == 0:
+        end = 2 * min(f, 1 - f)
+    else:
+        # Orient by the zero ratio. There is no finite exhaustion of p
+        # unless it depletes preferentially (q + (r-1)*p > 0).
+        p, q, r = (f, 1 - f, r1) if r2 == 0 else (1 - f, f, r2)
+        k = r - 1
+        if k < 0 and (1 - r) * (q - p) + r * q <= 0:
+            return False
+        # Same endpoint as _check_exhaustion, without a solve or Decimal
+        # refinement. Near zero drift the log argument can round to zero.
+        ratio = p / q
+        if k == 0:
+            v_end = ratio
+        elif k * ratio <= -1:
+            v_end = math.inf
+        elif math.isinf(k * ratio):
+            v_end = (math.log(k) + math.log(p) - math.log(q)) / k
+        else:
+            v_end = math.log1p(k * ratio) / k
+        end = p - q * math.expm1(-v_end)
+    return abs(x - end) <= _EXHAUSTION_GUARD
 
 
 def _check_exhaustion(p: _Vector, q: _Vector, r: _Vector, s: _Vector, x: _Vector) -> None:

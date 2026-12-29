@@ -5,7 +5,7 @@ from itertools import product
 from typing import TypedDict
 
 from .domain import Problem
-from .kinetics import BALANCE_TOL, cumulative_many, drift
+from .kinetics import BALANCE_TOL, _near_exhaustion, cumulative_many, drift
 
 _MAX_ROWS = 128
 _MAX_RATIO = 1000.0
@@ -113,6 +113,9 @@ def _linearization_warning(
     offsets = [(a, b) for a, b in product(feeds, conversions) if a or b]
     if not offsets:
         return None
+    # A rounded complement can put a touching corner just inside the strict domain.
+    if any(_near_exhaustion(row["f0"] + a, row["X"] + b, r1, r2) for a, b in offsets):
+        return "unreliable_linearization"
     values = _probe(row, offsets, r1, r2)
     if values is None:
         return "unreliable_linearization"

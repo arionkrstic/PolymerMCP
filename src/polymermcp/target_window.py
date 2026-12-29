@@ -74,8 +74,23 @@ def _summarize(
     return summary, (certain, possible)
 
 
+def _limit_deviation(f: float, x: float, pair: tuple[float, float], target: float) -> float:
+    """Optimistic error if an exhausted draw just inside the guard were valid."""
+    if pair == (0, 0):
+        return abs(0.5 - target)
+    # At exhaustion the polymer contains the entire limiting inventory p.
+    # Allow roundoff in both inventory and conversion before normalizing.
+    p, goal = (f, target) if pair[1] == 0 else (1 - f, 1 - target)
+    return max(0.0, abs(p - x * goal) - 2 * kinetics._EXHAUSTION_GUARD) / x
+
+
 def _abstentions(
-    ranked: list[dict], n: int, distinct: int, bounds: dict[float, tuple[int, int]]
+    ranked: list[dict],
+    n: int,
+    distinct: int,
+    bounds: dict[float, tuple[int, int]],
+    edge: dict[float, list[float]],
+    tolerance: float,
 ) -> list[str]:
     if not n:
         return ["no_draws"]
@@ -97,17 +112,29 @@ def _abstentions(
     low, high = best["composition_range"]
     if distinct > 1 and high - low <= kinetics.BALANCE_TOL:
         reasons.append("negligible_spread")
-    # A lower-ranked feed can have more possible hits than the runner-up.
+    # A complete leader could lose eligibility. A complete rival dropping out
+    # cannot hurt it, but an incomplete rival might become competitive.
+    if best["f0"] in edge:
+        reasons.append("ambiguous_exhaustion")
     for other in ranked[1:]:
-        if other["failed_draws"]:
-            break
-        gap = other["mean_abs_deviation"] - best["mean_abs_deviation"]
-        if other["in_tolerance"] == best["in_tolerance"] and gap <= kinetics.BALANCE_TOL:
+        rival_max = bounds[other["f0"]][1]
+        mean = other["mean_abs_deviation"]
+        failed = other["failed_draws"]
+        if failed:
+            missing = edge.get(other["f0"], [])
+            if len(missing) != failed:
+                continue  # At least one failure is not a roundoff contact.
+            rival_max += sum(d <= tolerance + kinetics.BALANCE_TOL for d in missing)
+            mean = ((mean or 0.0) * (n - failed) + math.fsum(missing)) / n
+        gap = mean - best["mean_abs_deviation"]
+        same_hits = other["in_tolerance"] == best["in_tolerance"]
+        if not failed and same_hits and gap <= kinetics.BALANCE_TOL:
             reasons.append("tied_feeds")
             break
-        rival_max = bounds[other["f0"]][1]
         if rival_max > certain or (rival_max == certain and gap <= kinetics.BALANCE_TOL):
-            reasons.append("ambiguous_winner")
+            reason = "ambiguous_exhaustion" if failed else "ambiguous_winner"
+            if reason not in reasons:
+                reasons.append(reason)
             break
     return reasons
 
@@ -142,9 +169,16 @@ def rank_feeds(
 
     # Deduplicate the computation, never the bootstrap weights.
     samples: list[list[float | str]] = [[] for _ in grid]
+    # Keys flag either side of exhaustion; values bound only the missing draws.
+    edge: dict[float, list[float]] = {}
     for ratios, count in pairs.items():
-        for column, prediction in zip(samples, _predict(grid, x, ratios), strict=True):
+        predictions = _predict(grid, x, ratios)
+        for f, column, prediction in zip(grid, samples, predictions, strict=True):
             column.extend([prediction] * count)
+            if kinetics._near_exhaustion(f, x, *ratios):
+                missing = edge.setdefault(f, [])
+                if prediction == "exhausted":
+                    missing.extend([_limit_deviation(f, x, ratios, target)] * count)
     ranked = []
     bounds: dict[float, tuple[int, int]] = {}
     for f, column in zip(grid, samples, strict=True):
@@ -153,7 +187,7 @@ def rank_feeds(
     ranked.sort(
         key=lambda r: (r["failed_draws"], -r["in_tolerance"], r["mean_abs_deviation"], r["f0"])
     )
-    reasons = _abstentions(ranked, len(draws), len(pairs), bounds)
+    reasons = _abstentions(ranked, len(draws), len(pairs), bounds, edge, tolerance)
     return {
         "status": "abstain" if reasons else "review",
         "review_feed": None if reasons else ranked[0]["f0"],
