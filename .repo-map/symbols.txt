@@ -81,6 +81,7 @@ benchmarks/upgrade.py:110 function cli
 benchmarks/upgrade.py:114 function replay
 benchmarks/wheelhouse.py:11 function main
 docs/architecture.md:-
+docs/audit.md:-
 docs/calculators.md:-
 docs/calibration.md:-
 docs/consensus.md:-
@@ -97,6 +98,7 @@ docs/jobs.md:-
 docs/kinetics.md:-
 docs/library.md:-
 docs/monitor.md:-
+docs/portfolio.md:-
 docs/precision.md:-
 docs/protocol.md:-
 docs/recipe.md:-
@@ -437,6 +439,20 @@ src/polymermcp/kinetics.py:107 function _integrate
 src/polymermcp/kinetics.py:174 function _solve
 src/polymermcp/kinetics.py:249 function cumulative_many
 src/polymermcp/kinetics.py:257 function drift
+src/polymermcp/lineage.py:29 function _node
+src/polymermcp/lineage.py:84 function _issue
+src/polymermcp/lineage.py:88 function _walk
+src/polymermcp/lineage.py:144 function trace
+src/polymermcp/measurement_summary.py:34 class _Imports
+src/polymermcp/measurement_summary.py:37 method __init__
+src/polymermcp/measurement_summary.py:44 method read
+src/polymermcp/measurement_summary.py:52 method get
+src/polymermcp/measurement_summary.py:97 function _verified
+src/polymermcp/measurement_summary.py:123 function _origins
+src/polymermcp/measurement_summary.py:140 function _protocol
+src/polymermcp/measurement_summary.py:160 function _statistics
+src/polymermcp/measurement_summary.py:176 function _compare
+src/polymermcp/measurement_summary.py:255 function summarize
 src/polymermcp/polyomics.py:28 class _Composition
 src/polymermcp/polyomics.py:39 function _validate_catalog
 src/polymermcp/polyomics.py:61 function read_subset
@@ -1209,6 +1225,24 @@ tests/test_presentation.py:90 function test_unsupported_output_falls_back
 tests/test_public_upgrade.py:8 function test_anonymous
 tests/test_public_upgrade.py:17 function test_checks
 tests/test_public_upgrade.py:23 function cli
+tests/test_r2_audit.py:19 function project
+tests/test_r2_audit.py:23 function contents
+tests/test_r2_audit.py:27 function test_guide_example
+tests/test_r2_audit.py:39 function test_import_fit_result_export_and_restore
+tests/test_r2_audit.py:92 function test_shared_nodes_are_read_once_and_private_fields_stay_private
+tests/test_r2_audit.py:107 function get_once
+tests/test_r2_audit.py:111 function read_once
+tests/test_r2_audit.py:130 function test_node_budget_reports_first_unread_path
+tests/test_r2_audit.py:143 function test_duplicate_links_are_bounded_too
+tests/test_r2_audit.py:152 function test_invalid_budget_before_open
+tests/test_r2_audit.py:159 function test_invalid_root_id_before_open
+tests/test_r2_audit.py:166 function test_foreign_id_does_not_resolve
+tests/test_r2_audit.py:183 function test_broken_chain_is_not_repaired
+tests/test_r2_audit.py:200 function test_rehashed_broken_manifest
+tests/test_r2_audit.py:224 function test_one_committed_snapshot_across_public_reads
+tests/test_r2_audit.py:232 function interleave
+tests/test_r2_audit.py:242 function test_closed_wal_does_not_create_sidecars
+tests/test_r2_audit.py:255 function test_no_creation_or_migration
 tests/test_r2_bridge.py:16 function cli
 tests/test_r2_bridge.py:20 function no_optional_metadata
 tests/test_r2_bridge.py:29 function invoke
@@ -1308,6 +1342,21 @@ tests/test_r2_monitor.py:180 function test_inconsistent_receipts_fail_closed
 tests/test_r2_monitor.py:193 function test_broken_journal_checksum_is_not_a_partial_report
 tests/test_r2_monitor.py:204 function test_history_limit_is_not_silent_truncation
 tests/test_r2_monitor.py:215 function test_documented_example
+tests/test_r2_portfolio.py:22 function root
+tests/test_r2_portfolio.py:26 function ingest
+tests/test_r2_portfolio.py:35 function test_guide_example
+tests/test_r2_portfolio.py:50 function test_sec_normalized_across_tables_with_row_provenance
+tests/test_r2_portfolio.py:78 function test_group_boundaries_and_singletons
+tests/test_r2_portfolio.py:128 function test_unknowns_do_not_establish_comparability
+tests/test_r2_portfolio.py:138 function test_absolute_calibration_can_explicitly_omit_a_standard
+tests/test_r2_portfolio.py:146 function test_reimports_and_shared_revision_prefix_count_once
+tests/test_r2_portfolio.py:161 function test_equal_normalized_tables_are_flagged_not_assumed_identical
+tests/test_r2_portfolio.py:171 function test_logical_row_numbers_and_finite_extreme_mean
+tests/test_r2_portfolio.py:182 function test_unsupported_profile_and_malformed_table
+tests/test_r2_portfolio.py:191 function test_stale_source_or_evidence_is_not_a_measurement
+tests/test_r2_portfolio.py:207 function test_verifies_unselected_revision_bytes
+tests/test_r2_portfolio.py:218 function test_bounds_and_foreign_table
+tests/test_r2_portfolio.py:234 function test_does_not_create_or_migrate
 tests/test_r2_precision.py:14 function test_ideal_example_and_repeatability
 tests/test_r2_precision.py:29 function _oracle
 tests/test_r2_precision.py:37 function test_asymmetric_independent_finite_perturbations

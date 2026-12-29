@@ -66,6 +66,7 @@ Supply at least two measured responses in the objective's units. BayBE proposes 
 - [Generate hypothetical vinyl repeats with SMiPoly](library.md) or [inspect a local PolyOmics subset](subset.md). Simulations are not measured properties.
 - [Review approved feeds for a target composition](recipe.md) using paired ratio draws. A close match can still leave too little evidence to pick a feed.
 - [Audit a glass transition screen](calibration.md) against the training median. Check held-out errors, coverage and abstentions together.
+- [Trace a saved run to its inputs](audit.md) or [compare imported SEC and DSC measurements](portfolio.md) under matching protocols.
 - [Audit a campaign journal](monitor.md) to see what was known at each decision and which reservations remain open.
 - [Check a supplied density trace](trace.md) for sampling gaps and drift before comparing independent simulations.
 
