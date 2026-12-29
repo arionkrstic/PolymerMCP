@@ -158,6 +158,22 @@ def test_reimports_and_shared_revision_prefix_count_once(root):
     assert second["sources"] == [{"table_id": new, "row": 2, "units": "degC"}]
 
 
+def test_conflicting_evidence_in_inherited_rows(root):
+    prior = ingest(root, "dsc_v1", DSC, evidence="measured")
+    new = ingest(root, "dsc_v1", DSC, DSC.replace("25", "27"), evidence="measured", previous=prior)
+    copy = ingest(root, "dsc_v1", DSC, evidence="simulated")
+    result = summarize(root, [new, copy])
+    assert result["warnings"] == ["conflicting_evidence"]
+    assert [t["table_id"] for t in result["tables"]] == [new, copy]
+    assert [(g["evidence"], g["replicate_count"]) for g in result["groups"]] == [
+        ("measured", 2),
+        ("simulated", 1),
+    ]
+
+    unrelated = ingest(root, "dsc_v1", DSC.replace("25", "25.0"), evidence="simulated")
+    assert "conflicting_evidence" not in summarize(root, [new, unrelated])["warnings"]
+
+
 def test_equal_normalized_tables_are_flagged_not_assumed_identical(root):
     first = ingest(root, "sec_v1", SEC)
     second = ingest(root, "sec_v1", "p,10000,20000,g/mol,SEC,conventional,PS")
@@ -229,6 +245,39 @@ def test_bounds_and_foreign_table(root, tmp_path):
     with pytest.raises(Problem) as exc:
         summarize(root, [huge])
     assert exc.value.detail["code"] == "too_large"
+
+
+def test_closed_wal_does_not_create_sidecars(root):
+    table = ingest(root, "dsc_v1", DSC)
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    before = {f.name: f.read_bytes() for f in root.iterdir()}
+    try:
+        assert summarize(root, [table])["groups"][0]["replicate_count"] == 1
+    except Problem as exc:
+        assert exc.detail["code"] == "store_error"
+        assert exc.detail["retryable"] and "read-only" in str(exc)
+    assert {f.name: f.read_bytes() for f in root.iterdir()} == before
+
+
+def test_one_snapshot_across_table_and_artifact_reads(root, monkeypatch):
+    table = ingest(root, "dsc_v1", DSC)
+    get = Project.get
+    with closing(sqlite3.connect(root / "catalog.sqlite3")) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        writer.execute("DELETE FROM artifacts")
+
+        def interleave(self, identifier):
+            record = get(self, identifier)
+            if identifier == table:
+                writer.commit()
+            return record
+
+        monkeypatch.setattr(Project, "get", interleave)
+        assert summarize(root, [table])["groups"][0]["replicate_count"] == 1
+        with pytest.raises(Problem) as exc:
+            summarize(root, [table])
+        assert exc.value.detail["code"] == "not_found"
 
 
 def test_does_not_create_or_migrate(tmp_path):

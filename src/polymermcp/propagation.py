@@ -15,6 +15,7 @@ _ABS_TOL = 1e-7
 _REL_TOL = 1e-5
 _CURVATURE_LIMIT = 0.1
 _RESOLUTION = 1e-12
+_BOUNDARY_GUARD = 4 * math.ulp(1.0)
 
 
 class _Check(TypedDict):
@@ -91,12 +92,13 @@ def _boundary(row: dict[str, float]) -> bool:
     # Check both inventories at the extremes of the one-standard-uncertainty box.
     f, x, observed = row["f0"], row["X"], row["F"]
     df, dx, sigma = row["df0"], row["dX"], row["dF"]
-    if x - dx <= 0 or x + dx >= 1:
+    # Complements and corner arithmetic can leave a tiny positive margin at equality.
+    if min(x - dx, (1 - x) - dx) <= _BOUNDARY_GUARD:
         return True
     for feed, polymer in ((f, observed), (1 - f, 1 - observed)):
-        if feed <= df or polymer <= sigma:
+        if min(feed - df, polymer - sigma) <= _BOUNDARY_GUARD:
             return True
-        if feed - df <= (x + dx) * (polymer + sigma):
+        if (feed - df) - (x + dx) * (polymer + sigma) <= _BOUNDARY_GUARD:
             return True
     return False
 

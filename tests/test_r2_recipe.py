@@ -60,6 +60,49 @@ def test_relabel_components_preserves_review_and_alternatives() -> None:
         assert a["mean_abs_deviation"] == pytest.approx(b["mean_abs_deviation"], abs=1e-12)
 
 
+@pytest.mark.parametrize("feeds,target", [([0.2, 0.4], 0.3), ([0.8, 0.6], 0.7)])
+def test_window_edge_preserves_literal_scores_but_not_a_recommendation(feeds, target) -> None:
+    # Ideal draws predict the feed; alternating draws predict 0.5. Exchanging
+    # labels changes which ideal prediction passes the literal float comparison.
+    draws = [[1, 1]] * 60 + [[0, 0]] * 40
+    result = rank_feeds(feeds, 0.2, target, 0.1, draws)
+    rows = result["ranked"]
+    assert [r["f0"] for r in rows] == sorted(feeds)
+    assert [r["in_tolerance"] for r in rows] == [60, 0]
+    assert [r["fraction_in_tolerance"] for r in rows] == [0.6, 0]
+    assert [r["fraction_bounds"] for r in rows] == [[0.6, 0.6], [0, 0]]
+    assert all(r["failures"] == {} for r in rows)
+    assert result["status"] == "abstain" and result["review_feed"] is None
+    assert "ambiguous_support" in result["abstentions"]
+    assert "ambiguous_winner" in result["abstentions"]
+
+
+def test_window_edge_can_change_support_without_a_competitor() -> None:
+    draws = [[1, 1]] * 60 + [[0, 0]] * 40
+    result = rank_feeds([0.2 + 5e-13], 0.2, 0.3, 0.1, draws)
+    assert result["abstentions"] == ["ambiguous_support"]
+    assert result["review_feed"] is None
+
+
+def test_third_complete_feed_can_overtake_a_clear_runner_up() -> None:
+    # Only the third feed hits on (2, 1/2). Its 60 ideal misses near the
+    # window edge could bring it to 70 hits, ahead of both 60-hit feeds.
+    draws = [[1, 1]] * 60 + [[0, 0]] * 30 + [[2, 0.5]] * 10
+    result = rank_feeds([0.3, 0.31, 0.2 - 5e-13], 0.2, 0.3, 0.1, draws)
+    assert [r["in_tolerance"] for r in result["ranked"]] == [60, 60, 10]
+    assert result["abstentions"] == ["ambiguous_winner"]
+    assert result["review_feed"] is None
+    clear = rank_feeds([0.3, 0.31, 0.2 - 2e-12], 0.2, 0.3, 0.1, draws)
+    assert clear["status"] == "review" and clear["review_feed"] == 0.3
+
+
+@pytest.mark.parametrize("feeds,target", [([0.3, 0.65], 0.3), ([0.7, 0.35], 0.7)])
+def test_uncertain_hits_do_not_block_a_guaranteed_lead(feeds, target) -> None:
+    # Alternating draws lie on the edge, but the ideal draws alone suffice.
+    result = rank_feeds(feeds, 0.2, target, 0.2, [[1, 1]] * 60 + [[0, 0]] * 40)
+    assert result["status"] == "review" and result["review_feed"] == target
+
+
 def test_dense_grid_agrees_with_continuous_inverse_without_inventing_feeds() -> None:
     feeds = [i / 1000 for i in range(1, 1000)]
     exact = target_feed(0.43, 0.55, 1.8, 0.4)["f0"]

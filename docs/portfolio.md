@@ -77,12 +77,15 @@ lines, not a physical line number). Review `warnings` before using the counts:
 - `possible_duplicate_import`: different files produced identical normalized
   tables. Both are retained. Check for reformatted exports; partial overlap in
   unrelated files cannot reliably be detected.
-- `conflicting_evidence`: the same file was selected under different evidence
-  labels. Groups stay separate. Resolve the declaration before interpreting it.
+- `conflicting_evidence`: selected tables use the same file under different
+  evidence labels, directly or through rows inherited from earlier revisions.
+  Groups stay separate. Resolve the declaration before interpreting the counts.
 - `missing_metadata`: review the flagged fields before comparing those rows.
 
 The read checks run and artifact digests, source declarations and CSV replay,
 including earlier revisions. This verifies consistency, not experimental origin.
+The comparison uses one read-only snapshot. If SQLite cannot open a closed WAL
+catalog without creating sidecar files, retry while the project is open.
 Unknown, unsupported, stale or malformed inputs raise `Problem` rather than
 returning a partial comparison. Select 1–32 IDs. Including ancestry, replay is
 limited to 64 distinct tables, 5,000 stored rows and 8 MiB of CSV (4 MiB per

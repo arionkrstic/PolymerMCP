@@ -190,8 +190,9 @@ def _compare(ids: list[str], tables: dict[str, dict], raw: dict[str, bytes]) -> 
         digest = table["metadata"]["data_sha256"]
         if by_data.setdefault(digest, artifact) != artifact:
             warnings.add("possible_duplicate_import")
-        if by_artifact.setdefault(artifact, evidence) != evidence:
-            warnings.add("conflicting_evidence")
+        for origin in {artifact, *origins[evidence, artifact]}:
+            if by_artifact.setdefault(origin, evidence) != evidence:
+                warnings.add("conflicting_evidence")
         imports.append(
             {
                 "table_id": table_id,
@@ -270,6 +271,12 @@ def summarize(root: Path, table_ids: list[str]) -> dict:
             raise Problem("wrong_source", "Invalid measurement CSV", ["table_ids"]) from None
         if isinstance(exc.__cause__, sqlite3.DataError):
             raise Problem("too_large", "Catalog record exceeds 5 MiB", ["table_ids"]) from None
+        if isinstance(exc.__cause__, sqlite3.DatabaseError):
+            code = getattr(exc.__cause__, "sqlite_errorcode", 0)
+            if code == sqlite3.SQLITE_IOERR_LOCK or code & 0xFF == sqlite3.SQLITE_READONLY:
+                raise Problem(
+                    "store_error", "Cannot obtain a read-only snapshot", retryable=True
+                ) from None
         if exc.detail["code"] in ("wrong_source", "wrong_kind", "not_found", "corrupt"):
             raise Problem(exc.detail["code"], exc.detail["message"], ["table_ids"]) from None
         raise

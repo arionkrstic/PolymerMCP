@@ -97,6 +97,27 @@ def test_optional_checks_never_fall_back(cli, tmp_path, monkeypatch, version, co
     assert checks == ["smipoly", "smipoly", "polykin"]
 
 
+@pytest.mark.parametrize(
+    "f0,conversion,errors",
+    [
+        (0.2, 0.9999999, [0.013]),
+        (0.23456789012345678, 0.34567890123456789, [0.04, 0.013456789012345678]),
+    ],
+)
+def test_consensus_human_identifies_winner(cli, tmp_path, f0, conversion, errors):
+    payload = cli("consensus", "--example")
+    payload["grid"] = [{"f0": f0, "X": conversion, "dF": sd} for sd in errors]
+    path = tmp_path / "input.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    best = cli("consensus", "--input", path)["result"]["recommendations"][0]
+    assert best["dF"] == min(errors)  # Candidates differ only in assumed uncertainty.
+    text = cli("consensus", "--input", path, human=True)
+    assert f"f0 = {f0}" in text and f"X = {conversion}" in text
+    assert "assumed" in text.lower() and f"dF = {best['dF']}" in text
+    assert text.count("dF = ") == 1
+    assert all(len(line) <= 80 for line in text.splitlines())
+
+
 def test_consensus_opt_in_reports_drift_separately(cli, monkeypatch, tmp_path):
     import numpy as np
 

@@ -645,10 +645,17 @@ def _summarize_comparisons(result: dict, *, consensus: bool) -> list[str] | None
     ]
     if ranked:
         first = ranked[0]
-        if not isinstance(first, dict) or not all(_is_number(first.get(k)) for k in ("f0", "X")):
+        if not isinstance(first, dict) or not all(
+            _is_number(first.get(k)) for k in ("f0", "X", "dF")
+        ):
             return None
-        feed, conversion = _fmt_num(first["f0"]), _fmt_num(first["X"])
-        lines.append(f"Top candidate for review: f0 = {feed}, X = {conversion}.")
+        lines.extend(
+            [
+                "Top candidate for review:",
+                f"  f0 = {first['f0']}, X = {first['X']}",
+                f"  Assumed dF = {first['dF']}",
+            ]
+        )
     return lines
 
 

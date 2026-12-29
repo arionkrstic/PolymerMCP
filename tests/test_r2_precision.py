@@ -86,6 +86,37 @@ def test_zero_variance_and_boundary_do_not_create_weights():
     json.dumps(result, allow_nan=False)
 
 
+@pytest.mark.parametrize("observed", [0.99, 1 - 0.99, 0.01])
+def test_decimal_composition_endpoint_suppresses_standardization(observed):
+    row = {"f0": 0.5, "X": 0.2, "F": observed, "dF": 0.01, "df0": 0, "dX": 0}
+    point = propagate([row], 1, 1)["rows"][0]
+    assert "boundary" in point["warnings"]
+    assert point["standardized_residual"] is None
+    interior = propagate([dict(row, dF=0.01 - 1e-14)], 1, 1)["rows"][0]
+    assert interior["warnings"] == []
+    assert abs(interior["standardized_residual"]) == pytest.approx(49)
+
+
+@pytest.mark.parametrize("x", [1 - 0.99, 0.99 - math.ulp(1.0)])
+def test_conversion_box_within_roundoff_of_either_endpoint(x):
+    point = propagate([dict(ROW, F=0.4, X=x, dX=0.01)], 1, 1)["rows"][0]
+    assert "boundary" in point["warnings"]
+    assert point["standardized_residual"] is None
+
+
+@pytest.mark.parametrize("feed,df", [(0.2, 0.05), (0.16, 0.01)])
+def test_decimal_inventory_equality_and_interior_under_exchange(feed, df):
+    # At the limiting corner, feed - df = (0.29 + 0.01) * (0.49 + 0.01) = 0.15.
+    for f, observed, direction in [(feed, 0.49, 1), (1 - feed, 0.51, -1)]:
+        row = {"f0": f, "X": 0.29, "F": observed, "dF": 0.01, "df0": df, "dX": 0.01}
+        point = propagate([row], 1, 1)["rows"][0]
+        assert "boundary" in point["warnings"]
+        assert point["standardized_residual"] is None
+        interior = propagate([dict(row, f0=f + direction * 1e-14)], 1, 1)["rows"][0]
+        assert interior["warnings"] == []
+        assert math.isfinite(interior["standardized_residual"])
+
+
 def test_curvature_matters_even_when_local_derivatives_are_stable():
     point = propagate([dict(ROW, df0=0.2, X=0.1)], 2, 0.5)["rows"][0]
     assert all(d["stable"] for d in point["derivative_stability"].values())

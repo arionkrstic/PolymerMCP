@@ -46,14 +46,19 @@ def _predict(feeds: list[float], x: float, pair: tuple[float, float]) -> list[fl
     return [_predict([f], x, pair)[0] for f in feeds]
 
 
-def _summarize(f0: float, samples: list[float | str], target: float, tolerance: float) -> dict:
+def _summarize(
+    f0: float, samples: list[float | str], target: float, tolerance: float
+) -> tuple[dict, tuple[int, int]]:
     values = [v for v in samples if isinstance(v, float)]
     failures = Counter(v for v in samples if isinstance(v, str))
     deviations = [abs(v - target) for v in values]
     hits = sum(d <= tolerance for d in deviations)
+    # Only the review decision varies hits in the band around the literal cutoff.
+    certain = sum(d < tolerance - kinetics.BALANCE_TOL for d in deviations)
+    possible = sum(d <= tolerance + kinetics.BALANCE_TOL for d in deviations)
     n = len(samples)
     failed = n - len(values)
-    return {
+    summary = {
         "f0": f0,
         "valid_draws": len(values),
         "failed_draws": failed,
@@ -66,9 +71,12 @@ def _summarize(f0: float, samples: list[float | str], target: float, tolerance: 
         "max_abs_deviation": max(deviations, default=None),
         "composition_range": [min(values), max(values)] if values else None,
     }
+    return summary, (certain, possible)
 
 
-def _abstentions(ranked: list[dict], n: int, distinct: int) -> list[str]:
+def _abstentions(
+    ranked: list[dict], n: int, distinct: int, bounds: dict[float, tuple[int, int]]
+) -> list[str]:
     if not n:
         return ["no_draws"]
     reasons = []
@@ -83,17 +91,24 @@ def _abstentions(ranked: list[dict], n: int, distinct: int) -> list[str]:
         reasons.append("no_complete_match")
     elif 2 * best["in_tolerance"] < n:
         reasons.append("weak_support")
+    certain, possible = bounds[best["f0"]]
+    if 2 * certain < n <= 2 * possible:
+        reasons.append("ambiguous_support")
     low, high = best["composition_range"]
     if distinct > 1 and high - low <= kinetics.BALANCE_TOL:
         reasons.append("negligible_spread")
-    if len(ranked) > 1:
-        second = ranked[1]
-        if (
-            not second["failed_draws"]
-            and second["in_tolerance"] == best["in_tolerance"]
-            and second["mean_abs_deviation"] - best["mean_abs_deviation"] <= kinetics.BALANCE_TOL
-        ):
+    # A lower-ranked feed can have more possible hits than the runner-up.
+    for other in ranked[1:]:
+        if other["failed_draws"]:
+            break
+        gap = other["mean_abs_deviation"] - best["mean_abs_deviation"]
+        if other["in_tolerance"] == best["in_tolerance"] and gap <= kinetics.BALANCE_TOL:
             reasons.append("tied_feeds")
+            break
+        rival_max = bounds[other["f0"]][1]
+        if rival_max > certain or (rival_max == certain and gap <= kinetics.BALANCE_TOL):
+            reasons.append("ambiguous_winner")
+            break
     return reasons
 
 
@@ -130,13 +145,15 @@ def rank_feeds(
     for ratios, count in pairs.items():
         for column, prediction in zip(samples, _predict(grid, x, ratios), strict=True):
             column.extend([prediction] * count)
-    ranked = [
-        _summarize(f, column, target, tolerance) for f, column in zip(grid, samples, strict=True)
-    ]
+    ranked = []
+    bounds: dict[float, tuple[int, int]] = {}
+    for f, column in zip(grid, samples, strict=True):
+        summary, bounds[f] = _summarize(f, column, target, tolerance)
+        ranked.append(summary)
     ranked.sort(
         key=lambda r: (r["failed_draws"], -r["in_tolerance"], r["mean_abs_deviation"], r["f0"])
     )
-    reasons = _abstentions(ranked, len(draws), len(pairs))
+    reasons = _abstentions(ranked, len(draws), len(pairs), bounds)
     return {
         "status": "abstain" if reasons else "review",
         "review_feed": None if reasons else ranked[0]["f0"],
